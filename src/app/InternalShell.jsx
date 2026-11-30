@@ -23,7 +23,7 @@ export default function InternalShell({ section, SectionBoundary, path, onSigned
   return (
     <div className="internal-shell">
       <aside className="internal-sidebar">
-        <a href="/super-admin" className="internal-brand" style={{ textDecoration: 'none', color: 'inherit' }}>
+        <a href="/internal" className="internal-brand" style={{ textDecoration: 'none', color: 'inherit' }}>
           <div className="internal-brand-name">rytsense</div>
           <div className="internal-brand-eyebrow">INTERNAL</div>
         </a>

@@ -8,7 +8,7 @@
 // fallback or intercepted as client-side routes - RESERVED_PREFIXES is that list.
 import { useSyncExternalStore } from 'react';
 
-export const RESERVED_PREFIXES = ['/v1', '/set-password', '/signup', '/billing', '/twilio', '/healthz', '/rtc', '/twirp', '/api'];
+export const RESERVED_PREFIXES = ['/v1', '/internal/v1', '/set-password', '/signup', '/billing', '/twilio', '/healthz', '/rtc', '/twirp', '/api'];
 
 export const isReservedPath = (pathname) => RESERVED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 

@@ -42,15 +42,21 @@ export async function internalApi(path, { method = 'GET', params, body, headers 
   } catch {
     throw new InternalApiError('Cannot reach the server. Check your connection.', 0);
   }
-  const data = await response.json().catch(() => null);
+  const isJson = (response.headers.get('content-type') || '').includes('json');
   if (!response.ok) {
+    const data = isJson ? await response.json().catch(() => null) : null;
     // /auth/* covers sign-in, the 2FA challenge and "who am I" - an expected 401 happens there before
     // anyone is signed in, so it must not trigger the "your session ended" redirect the rest of the console uses.
     if (response.status === 401 && !path.startsWith('/auth/')) onExpired();
     const retryAfter = response.status === 429 ? Number(response.headers.get('Retry-After')) || null : null;
     throw new InternalApiError(messageFrom(data, response.status), response.status, retryAfter);
   }
-  return data;
+  // A 200 that isn't JSON (an HTML error page from a misrouted proxy, for example) must never be
+  // treated as an empty-but-valid answer - that used to silently fall back to showing the login form.
+  if (!isJson) {
+    throw new InternalApiError('The internal console cannot reach its server.', response.status);
+  }
+  return response.json();
 }
 
 // A GET that returns a file (e.g. the audit export) rather than JSON - same auth, same base path.

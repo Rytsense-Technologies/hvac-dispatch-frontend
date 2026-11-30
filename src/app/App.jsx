@@ -17,7 +17,7 @@ import {
 } from './routes.js';
 import { usePathname, navigate } from './router.js';
 import InternalShell from './InternalShell.jsx';
-import { internalApi, onInternalSessionExpired } from '../lib/internalApi.js';
+import { internalApi, onInternalSessionExpired, setInternalCsrf } from '../lib/internalApi.js';
 import { internalSession } from './internalSession.js';
 import { InternalLoginScreen, InternalTwoFactorRequiredScreen, InternalSetPasswordScreen } from './InternalAuth.jsx';
 
@@ -604,11 +604,16 @@ export default function App() {
   const [state, setState] = useState({ phase: 'checking', message: '', timezone: '' });
   const path = usePathname();
   const pathOnly = path.split('?')[0];
-  const BARE_INTERNAL_PATHS = ['/companies', '/dispatch', '/system-health', '/audit-log', '/access', '/ai'];
-  const isInternalPath = pathOnly === '/super-admin' || pathOnly.startsWith('/super-admin/')
-    || pathOnly === '/internal' || pathOnly.startsWith('/internal/')
-    || BARE_INTERNAL_PATHS.includes(pathOnly);
+  // /super-admin/... is an older address kept only as a redirect to /internal/...; no bare aliases
+  // (/companies, /dispatch, /ai, ...) any more - those words can collide with real company pages.
+  const isSuperAdminPath = pathOnly === '/super-admin' || pathOnly.startsWith('/super-admin/');
+  const isInternalPath = isSuperAdminPath || pathOnly === '/internal' || pathOnly.startsWith('/internal/');
   const isSetPasswordPath = pathOnly === '/internal/set-password' || pathOnly === '/super-admin/set-password';
+
+  useEffect(() => {
+    if (isSuperAdminPath) navigate(`/internal${pathOnly.slice('/super-admin'.length)}${location.search}`, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSuperAdminPath, pathOnly]);
 
   // The internal (super admin) console's own session - entirely separate from the company console's.
   // phase: checking | out | needs2fa | in | unavailable (server has INTERNAL_ENABLED off)
@@ -619,9 +624,11 @@ export default function App() {
     try {
       const data = await internalApi('/auth/me');
       internalSession.staff = data;
+      setInternalCsrf(data.csrf_token);
       setInternalPhase(data.must_set_up_two_factor ? 'needs2fa' : 'in');
     } catch (error) {
       internalSession.staff = null;
+      setInternalCsrf(null);
       setInternalPhase(error.status === 404 ? 'unavailable' : 'out');
     }
   }, []);
@@ -684,7 +691,17 @@ export default function App() {
         // If visiting /tech, allow technician portal without bouncing to admin login.
         // This 401 is expected here (a technician session cannot use /v1/auth/me) - handled quietly, no fake name.
         if (location.pathname === '/tech' || location.pathname.startsWith('/tech/')) {
-          session.role = session.role || 'technician';
+          // The real technician session (and its own CSRF token) lives here, not in /v1/auth/me.
+          // Without this, every POST/DELETE the technician makes would 401 for a missing CSRF header.
+          try {
+            const techSession = await api('/v1/tech/session');
+            session.role = 'technician';
+            setCsrf(techSession?.csrf_token || null);
+          } catch {
+            // No valid technician session either: show the technician sign-in, not a default name.
+            leave('');
+            return;
+          }
           if (!session.user) {
             try {
               const profile = await api('/v1/tech/profile');
