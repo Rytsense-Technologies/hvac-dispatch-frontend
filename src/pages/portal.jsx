@@ -4,7 +4,10 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../styles/portal.css";
 
-const API = window.PORTAL_API_BASE || `${location.protocol}//${location.hostname}:8010`;
+// The API is reached on this page's own origin in production (nginx/Caddy forward /v1/ to the API
+// service; the API's own port is not open to the browser). window.PORTAL_API_BASE is for local
+// development only, e.g. set it to point at a locally running API on a different port.
+const API = window.PORTAL_API_BASE || location.origin;
 const TOKEN_KEY = "portal_token";
 
 const session = {
@@ -91,7 +94,7 @@ function PhoneStep({ initialPhone, message, onPhone, onCode, onFail }) {
       <form noValidate onSubmit={onSubmit}>
         <div className="field">
           <label htmlFor="phone">Your phone number</label>
-          <input id="phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="+91 98765 43210" defaultValue={initialPhone} required ref={inputRef} />
+          <input id="phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="+1 555 010 0000" defaultValue={initialPhone} required ref={inputRef} />
         </div>
         <button className="btn" type="submit" style={{ width: "100%" }} disabled={busy}>Send me a code</button>
       </form>

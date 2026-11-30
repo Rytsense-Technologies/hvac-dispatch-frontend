@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { can } from '../lib/session.js';
 import { toast } from '../components/index.js';
-import { JobberCard } from './leads.jsx';
+import { JobberCard, GoHighLevelCard } from './leads.jsx';
 
 const DAY_LABELS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
 
@@ -451,6 +451,10 @@ export default function Settings() {
 
       <div style={{ marginTop: '16px' }}>
         <JobberCard />
+      </div>
+
+      <div style={{ marginTop: '16px' }}>
+        <GoHighLevelCard />
       </div>
 
       {/* -------------------- MODALS -------------------- */}

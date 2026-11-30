@@ -2,7 +2,7 @@
 // The numbers are the bill: the monthly fee, the minutes included, then each extra minute. Download it as a spreadsheet to attach to the invoice.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
-import { formatMinor, formatDateTime } from '../lib/format.js';
+import { formatMinor, formatDateTime, todayIn, getZone } from '../lib/format.js';
 import { can } from '../lib/session.js';
 import {
   Badge,
@@ -24,15 +24,17 @@ import {
   Icon,
 } from '../components/index.js';
 
-const monthLabel = (month) => new Date(`${month}-01T12:00:00`).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+// Noon UTC on the 1st, formatted in the company's own timezone, so a month near its boundary never
+// slips a day either way regardless of where the browser happens to be.
+const monthLabel = (month) => new Intl.DateTimeFormat('en-US', { timeZone: getZone(), month: 'long', year: 'numeric' }).format(new Date(`${month}-01T12:00:00Z`));
 const money = (minor, currency) => (minor === null || minor === undefined ? '-' : formatMinor(minor, currency));
 
 function lastMonths(count = 12) {
   const out = [];
-  const now = new Date();
+  const [y, m] = todayIn().split('-').map(Number); // "this month" in the company's timezone, not the browser's
   for (let i = 0; i < count; i += 1) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+    const d = new Date(Date.UTC(y, m - 1 - i, 1));
+    out.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
   }
   return out;
 }
@@ -416,24 +418,38 @@ function Plans() {
   const [state, setState] = useState({ status: 'loading' });
   const [enterpriseOpen, setEnterpriseOpen] = useState(false);
   const [invoices, setInvoices] = useState(null);
+  const [checkoutPreview, setCheckoutPreview] = useState(null); // {planId, terms, approve_url}
+  const [waitingOnPaypal, setWaitingOnPaypal] = useState(false);
 
   const load = async () => {
     try {
       const [catalog, current] = await Promise.all([api('/v1/plans'), api('/v1/plans/current')]);
       setState({ status: 'ready', catalog, current });
+      return current;
     } catch (error) {
       setState({ status: 'error', error });
+      return null;
     }
   };
 
   useEffect(() => {
     // Returning from PayPal lands back here (PRODUCT_PAYPAL_RETURN_URL): ask PayPal for the latest
-    // status first, then show the current plan - never show success/failure before that answers.
+    // status, then poll every few seconds (up to about a minute) until the plan shows the change -
+    // never show a stale "waiting" plan as if it were already settled.
+    let cancelled = false;
     (async () => {
-      try { await api('/v1/plans/subscription/refresh', { method: 'POST' }); } catch { /* best effort; show whatever /current already has */ }
-      load();
+      setWaitingOnPaypal(true);
+      for (let tries = 0; tries < 12 && !cancelled; tries += 1) {
+        try { await api('/v1/plans/subscription/refresh', { method: 'POST' }); } catch { /* best effort; show whatever /current already has */ }
+        const current = await load();
+        if (cancelled) return;
+        if (!current || current.state === 'active' || !current.pending) break;
+        await new Promise((resolve) => { setTimeout(resolve, 5000); });
+      }
+      if (!cancelled) setWaitingOnPaypal(false);
     })();
     api('/v1/plans/invoices').then((res) => setInvoices(res.invoices || res.items || [])).catch(() => setInvoices(null));
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -449,11 +465,16 @@ function Plans() {
   const [subLabel, subTone] = PLAN_SUB_STATUS[subStatus] || (subStatus ? [subStatus, 'neutral'] : [null, 'neutral']);
   const usedShare = usage.limit ? usage.used / usage.limit : null;
 
+  // Show the server's own terms before sending anyone to PayPal; only open approve_url once they confirm.
   const choosePlan = async (planId) => {
     try {
       const out = await api('/v1/plans/checkout', { method: 'POST', body: { plan: planId } });
-      if (out.approve_url) { window.location.assign(out.approve_url); return; }
       if (out.resumed) toast('Continuing your unfinished checkout.');
+      if (out.approve_url) {
+        if (out.terms) { setCheckoutPreview({ planId, ...out }); return; }
+        window.location.assign(out.approve_url);
+        return;
+      }
       load();
     } catch (error) {
       toast(error.message, 'bad');
@@ -470,6 +491,26 @@ function Plans() {
     }
   };
 
+  const payNow = async () => {
+    try {
+      const out = await api('/v1/plans/pay-now', { method: 'POST' });
+      toast(out.message || 'Payment submitted.');
+      if (!out.cleared) {
+        setWaitingOnPaypal(true);
+        for (let tries = 0; tries < 12; tries += 1) {
+          await new Promise((resolve) => { setTimeout(resolve, 5000); });
+          const fresh = await load();
+          if (fresh && fresh.state !== 'past_due') break;
+        }
+        setWaitingOnPaypal(false);
+      } else {
+        load();
+      }
+    } catch (error) {
+      toast(error.message, 'bad');
+    }
+  };
+
   return (
     <Card as="section">
       <div className="between" style={{ alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
@@ -479,6 +520,22 @@ function Plans() {
           {subLabel ? <Badge text={subLabel} tone={subTone} /> : null}
         </div>
       </div>
+
+      {waitingOnPaypal ? <Note text="Waiting for PayPal to confirm…" tone="info" /> : null}
+      {current.pending ? <Note text={`Your plan changes to ${current.pending.name || current.pending.plan} on ${current.pending.from ? formatDateTime(current.pending.from) : 'the next billing date'}.`} tone="info" /> : null}
+
+      {isAdmin && current.state === 'past_due' ? (
+        <div className="note note--bad" style={{ marginBottom: 12 }}>
+          <p>{(current.warnings || []).find((w) => w.code === 'payment_failed')?.text || 'Your last payment did not go through.'}</p>
+          {current.grace?.days_left != null ? <p>{`${current.grace.days_left} day${current.grace.days_left === 1 ? '' : 's'} left.`}</p> : null}
+          <div className="row wrap" style={{ gap: 8, marginTop: 8 }}>
+            <ActionButton className="btn btn--primary btn--small" action={payNow}>Pay now</ActionButton>
+            {current.manage_payment_url ? (
+              <a className="btn btn--outline btn--small" href={current.manage_payment_url} target="_blank" rel="noreferrer">Update payment method in PayPal</a>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       {!currentPlan ? (
         <Note text="Free trial: 7 days, 10 calls, 1 minute per call." tone="info" />
@@ -526,6 +583,18 @@ function Plans() {
       ) : null}
 
       {enterpriseOpen ? <EnterpriseDialog onClose={() => setEnterpriseOpen(false)} /> : null}
+
+      {checkoutPreview ? (
+        <Overlay title="Confirm plan change" onClose={() => setCheckoutPreview(null)}>
+          <div className="stack">
+            <p>{checkoutPreview.terms}</p>
+            <div className="right">
+              <Button className="btn btn--outline" onClick={() => setCheckoutPreview(null)} style={{ marginRight: 8 }}>Cancel</Button>
+              <Button className="btn btn--primary" onClick={() => { window.location.assign(checkoutPreview.approve_url); }}>Continue to PayPal</Button>
+            </div>
+          </div>
+        </Overlay>
+      ) : null}
     </Card>
   );
 }

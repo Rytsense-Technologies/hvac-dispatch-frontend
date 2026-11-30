@@ -18,6 +18,7 @@ export const STATUS = {
   contacted: ['Spoke to them', 'good'],
   qualified: ['Job details taken', 'good'],
   booked: ['Booked', 'good'],
+  resolved: ['Job sorted', 'good'],
   callback: ['Call back later', 'info'],
   not_interested: ['Not interested', 'neutral'],
   wrong_number: ['Wrong number', 'neutral'],
@@ -26,7 +27,12 @@ export const STATUS = {
   blocked: ['Not allowed to call', 'bad'],
 };
 
-export const StatusBadge = ({ status }) => {
+// A "no_answer" lead whose own status_text starts with "Reached" was actually answered - the dialer
+// just didn't settle anything on that call. Never show that as "No answer".
+export const StatusBadge = ({ status, statusText }) => {
+  if (status === 'no_answer' && typeof statusText === 'string' && statusText.startsWith('Reached')) {
+    return <Badge text="Reached, nothing settled" tone="info" />;
+  }
   const [text, tone] = STATUS[status] || [status, 'neutral'];
   return <Badge text={text} tone={tone} />;
 };
@@ -38,6 +44,7 @@ export const SOURCES = {
   import: 'Imported',
   manual: 'Added by hand',
   jobber: 'Jobber',
+  gohighlevel: 'GoHighLevel',
 };
 
 export const seconds = (s) => (s === null || s === undefined ? '-' : s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`);
@@ -232,6 +239,102 @@ export function JobberCard() {
   return <Card as="section" aria-label="Jobber">{content}</Card>;
 }
 
+// GoHighLevel: the same card as Jobber above, just its own names and endpoints. Unlike Jobber, it does
+// not poll and does not auto-refresh on tab focus - status is only re-read on an explicit Refresh or a
+// fresh page load, per spec.
+export function GoHighLevelCard() {
+  const [state, load] = useLoader(() => api('/v1/ghl/status'));
+  const [popupUrl, setPopupUrl] = useState(null);
+
+  useEffect(() => { load(); }, [load]);
+
+  const s = state.data;
+
+  const connect = async () => {
+    setPopupUrl(null);
+    const out = await api('/v1/ghl/connect', { method: 'POST' });
+    if (!out?.url) { toast('GoHighLevel did not return a connection link.', 'bad'); return; }
+    const win = window.open(out.url, '_blank', 'noopener');
+    if (win) {
+      toast('GoHighLevel opened in a new tab. Pick your account there, click Allow, then come back and press Refresh.');
+    } else {
+      setPopupUrl(out.url);
+    }
+  };
+
+  const disconnect = async () => {
+    if (!window.confirm('Disconnect GoHighLevel? New contacts will stop being imported as leads.')) return;
+    await api('/v1/ghl/disconnect', { method: 'POST' });
+    toast('GoHighLevel disconnected.');
+    load();
+  };
+
+  const notSetUp = (
+    <>
+      <div className="between" style={{ marginBottom: '8px' }}>
+        <div>
+          <h2>GoHighLevel Integration</h2>
+          <p className="muted" style={{ margin: '2px 0 0', fontSize: '0.86rem' }}>Connect your GoHighLevel account to automatically import new contacts as leads.</p>
+        </div>
+        <Badge text="Not set up" tone="neutral" />
+      </div>
+      <p className="muted" style={{ fontSize: '0.88rem' }}>Not set up on this server yet.</p>
+    </>
+  );
+
+  let content;
+  if (state.error?.status === 404) content = notSetUp;
+  else if (state.error) content = <ErrorBox error={state.error} />;
+  else if (!s) content = <Spinner />;
+  else if (!s.configured) content = notSetUp;
+  else {
+    const needsReconnect = s.status === 'needs_reconnect';
+    content = (
+      <>
+        <div className="between" style={{ marginBottom: '8px' }}>
+          <div>
+            <h2>GoHighLevel Integration</h2>
+            <p className="muted" style={{ margin: '2px 0 0', fontSize: '0.86rem' }}>
+              {s.connected ? `Connected to ${s.account_name || 'your GoHighLevel account'}` : 'Connect your GoHighLevel account to automatically import new contacts as leads.'}
+            </p>
+            {s.required_tag ? <p className="muted" style={{ margin: '2px 0 0', fontSize: '0.8rem' }}>{`Only contacts tagged ${s.required_tag}`}</p> : null}
+          </div>
+          {s.connected ? <Badge text="Connected" tone="good" /> : needsReconnect ? <Badge text="Connect again" tone="bad" /> : <Badge text="Not connected" tone="neutral" />}
+        </div>
+        {needsReconnect ? <Note text="GoHighLevel no longer accepts the saved login. Press Connect again." tone="bad" /> : null}
+        {s.connected ? <p className="muted" style={{ fontSize: '0.84rem' }}>{`Last checked: ${s.last_synced_at ? formatDateTime(s.last_synced_at) : 'Not checked yet'}.`}</p> : null}
+        {s.last_error ? <Note text={s.last_error} tone="warn" /> : null}
+        {popupUrl ? (
+          <Note
+            text={<>Your browser blocked the pop-up. <a href={popupUrl} target="_blank" rel="noopener noreferrer" onClick={() => setPopupUrl(null)}>Open GoHighLevel authorization</a>.</>}
+            tone="warn"
+          />
+        ) : null}
+        <div className="row wrap" style={{ marginTop: '12px' }}>
+          <ActionButton className="btn btn--primary" action={connect}>
+            {s.connected || needsReconnect ? 'Connect again' : 'Connect GoHighLevel'}
+          </ActionButton>
+          <Button className="btn btn--outline" onClick={() => load()}>Refresh</Button>
+          {s.connected ? (
+            <ActionButton
+              className="btn btn--outline"
+              action={async () => {
+                const out = await api('/v1/ghl/sync', { method: 'POST' });
+                toast(out?.skipped ? `Not checked: ${out.skipped}` : `${out?.new ?? 0} new contact${out?.new === 1 ? '' : 's'} taken in.`, out?.skipped ? 'warn' : 'good');
+                load();
+              }}
+            >Check for new contacts now</ActionButton>
+          ) : null}
+          {s.connected ? (
+            <ActionButton className="btn btn--ghost" action={disconnect}>Disconnect</ActionButton>
+          ) : null}
+        </div>
+      </>
+    );
+  }
+  return <Card as="section" aria-label="GoHighLevel">{content}</Card>;
+}
+
 const NOT_CALLABLE = ['dialing', 'opted_out', 'wrong_number'];
 
 function CallDialog({ lead, reload, onClose }) {
@@ -413,12 +516,12 @@ function LeadDialog({ id, reload, onClose }) {
     content = (
       <>
         <div className="drawer-header-pill">
-          <StatusBadge status={l.status} />
+          <StatusBadge status={l.status} statusText={l.status_text} />
           <Badge text={SOURCES[l.source] || l.source} tone="neutral" />
           {l.has_consent ? <Badge text="Consent on record" tone="good" /> : <Badge text="No consent on record" tone="warn" />}
         </div>
 
-        {l.status_reason ? <Note text={l.status_reason} tone="info" /> : null}
+        {(l.status_text || l.status_reason) ? <Note text={l.status_text || l.status_reason} tone="info" /> : null}
 
         <div className="drawer-card">
           <h4>Lead Details</h4>
@@ -447,18 +550,20 @@ function LeadDialog({ id, reload, onClose }) {
           <h4>Call Attempt History</h4>
           {l.attempt_log?.length ? (
             <DataTable
-              head={['#', 'Date & Time', 'Status / Code', 'Result / Notes']}
+              head={['#', 'Date & Time', 'What happened']}
               rows={l.attempt_log.map((a) => [
                 String(a.number),
                 formatDateTime(a.started_at),
-                [a.status, a.policy_code && a.policy_code !== 'ok' ? ` (${a.policy_code.replaceAll('_', ' ')})` : ''].join(''),
-                [a.result, a.error || a.notes].filter(Boolean).join(': ') || '-',
+                a.text || [
+                  [a.status, a.policy_code && a.policy_code !== 'ok' ? ` (${a.policy_code.replaceAll('_', ' ')})` : ''].join(''),
+                  [a.result, a.error || a.notes].filter(Boolean).join(': '),
+                ].filter(Boolean).join(' · ') || '-',
               ])}
             />
           ) : <Empty text="No call attempts recorded yet." />}
         </div>
 
-        {can('dispatcher', 'admin') && ['blocked', 'no_answer', 'new', 'not_interested'].includes(l.status) ? (
+        {can('dispatcher', 'admin') && ['blocked', 'no_answer', 'new', 'not_interested', 'retry'].includes(l.status) ? (
           <div className="right">
             <ActionButton
               className="btn btn--outline"
@@ -663,7 +768,7 @@ export default function Leads() {
                 </div>,
                 <Badge key="src" text={SOURCES[r.source] || r.source} tone="neutral" />,
                 r.interest || '-',
-                <StatusBadge key="st" status={r.status} />,
+                <StatusBadge key="st" status={r.status} statusText={r.status_text} />,
                 seconds(r.seconds_to_first_call),
                 <span key="att" className="badge badge--neutral" style={{ padding: '2px 7px', fontSize: '0.74rem' }}>{r.attempts}</span>,
                 formatDateTime(r.first_seen_at),
@@ -758,6 +863,7 @@ export default function Leads() {
         <div className="leads-integrations-grid">
           {top.data ? <ModeBanner status={top.data.status} /> : null}
           {can('admin') ? <JobberCard /> : null}
+          {can('admin') ? <GoHighLevelCard /> : null}
         </div>
       )}
 

@@ -2,13 +2,14 @@
 // All text is rendered by React as text: nothing a caller said is ever put into the page as HTML.
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
-import { formatDateTime } from '../lib/format.js';
+import { formatDateTime, formatTime } from '../lib/format.js';
 import { can } from '../lib/session.js';
 import { ActionButton, Badge, Card, Empty, ErrorBox, Overlay, Spinner, toast } from '../components/index.js';
 
 const WHO = { user: 'Customer', assistant: 'AI Assistant' };
 const length = (seconds) => (seconds === null || seconds === undefined ? '' : seconds < 90 ? `${seconds} s` : `${Math.round(seconds / 60)} min`);
-const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
+// The company's own timezone, not the browser's - formatTime already applies it.
+const clock = (iso) => (iso ? formatTime(iso) : '');
 
 // One call's words, as a chat: the customer on one side and the AI on the other.
 export function Conversation({ call }) {

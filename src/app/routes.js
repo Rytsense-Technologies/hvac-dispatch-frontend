@@ -35,6 +35,42 @@ export const SECTIONS = [
 
   // TECHNICIAN PORTAL
   { id: 'tech', label: 'My jobs', icon: 'technicians', hideNav: true, view: lazy(() => import('../features/tech.jsx')) },
+
+  // INTERNAL (super admin) - Rytsense staff only, not part of the company workspace nav. Its own
+  // real login + session (see InternalAuth.jsx); screens are shown/hidden by capability, not role name.
+  { id: 'internal-overview', label: 'Overview', internal: true, hideNav: true, view: lazy(() => import('../features/internal/overview.jsx')) },
+  { id: 'internal-companies', label: 'Companies', internal: true, hideNav: true, view: lazy(() => import('../features/internal/companies.jsx')) },
+  { id: 'internal-users', label: 'Users & access', internal: true, hideNav: true, view: lazy(() => import('../features/internal/users.jsx')) },
+  { id: 'internal-ai', label: 'AI operations', internal: true, hideNav: true, view: lazy(() => import('../features/internal/aiOperations.jsx')) },
+  { id: 'internal-calls', label: 'Calls & numbers', internal: true, hideNav: true, view: lazy(() => import('../features/internal/calls.jsx')) },
+  { id: 'internal-dispatch', label: 'Dispatch & jobs', internal: true, hideNav: true, view: lazy(() => import('../features/internal/dispatch.jsx')) },
+  { id: 'internal-campaigns', label: 'Campaigns', internal: true, hideNav: true, view: lazy(() => import('../features/internal/campaigns.jsx')) },
+  { id: 'internal-billing', label: 'Billing', internal: true, hideNav: true, view: lazy(() => import('../features/internal/billing.jsx')) },
+  { id: 'internal-integrations', label: 'Integrations', internal: true, hideNav: true, view: lazy(() => import('../features/internal/integrations.jsx')) },
+  { id: 'internal-system-health', label: 'System health', internal: true, hideNav: true, view: lazy(() => import('../features/internal/systemHealth.jsx')) },
+  { id: 'internal-audit-log', label: 'Audit log', internal: true, hideNav: true, view: lazy(() => import('../features/internal/auditLog.jsx')) },
+  { id: 'internal-access', label: 'Internal access', internal: true, hideNav: true, view: lazy(() => import('../features/internal/access.jsx')) },
+  { id: 'internal-account', label: 'My account', internal: true, hideNav: true, view: lazy(() => import('../features/internal/account.jsx')) },
+];
+
+/**
+ * The dark Internal (super admin) sidebar's own nav - separate from NAV_ITEMS, which is the company
+ * workspace's. `cap` is the capability required to show the item (from GET /auth/me); null = everyone.
+ */
+export const INTERNAL_NAV_ITEMS = [
+  { id: 'internal-overview', label: 'Overview', href: '/super-admin', cap: 'overview.read' },
+  { id: 'internal-companies', label: 'Companies', href: '/super-admin/companies', cap: 'companies.read' },
+  { id: 'internal-users', label: 'Users & access', href: '/super-admin/users', cap: 'users.read' },
+  { id: 'internal-ai', label: 'AI agents', href: '/super-admin/ai', cap: 'agents.read' },
+  { id: 'internal-calls', label: 'Calls & numbers', href: '/super-admin/calls', cap: 'calls.read' },
+  { id: 'internal-dispatch', label: 'Jobs', href: '/super-admin/dispatch', cap: 'jobs.read' },
+  { id: 'internal-campaigns', label: 'Campaigns', href: '/super-admin/campaigns', cap: 'campaigns.read' },
+  { id: 'internal-integrations', label: 'Integrations', href: '/super-admin/integrations', cap: 'integrations.read' },
+  { id: 'internal-billing', label: 'Billing', href: '/super-admin/billing', cap: 'billing.read' },
+  { id: 'internal-system-health', label: 'System health', href: '/super-admin/system-health', cap: 'health.read' },
+  { id: 'internal-audit-log', label: 'Audit trail', href: '/super-admin/audit-log', cap: 'audit.read' },
+  { id: 'internal-access', label: 'Internal access', href: '/super-admin/access', cap: 'staff.read' },
+  { id: 'internal-account', label: 'My account', href: '/super-admin/account', cap: null },
 ];
 
 /** Sidebar entries (order + href). `match` lists section ids that keep this item active. */
@@ -96,6 +132,41 @@ const PATH_ALIASES = {
   'team/users': 'users',
   users: 'users',
   tech: 'tech',
+  companies: 'internal-companies',
+  ai: 'internal-ai',
+  dispatch: 'internal-dispatch',
+  'system-health': 'internal-system-health',
+  'audit-log': 'internal-audit-log',
+  access: 'internal-access',
+  'super-admin': 'internal-overview',
+  'super-admin/overview': 'internal-overview',
+  'super-admin/companies': 'internal-companies',
+  'super-admin/users': 'internal-users',
+  'super-admin/ai': 'internal-ai',
+  'super-admin/calls': 'internal-calls',
+  'super-admin/dispatch': 'internal-dispatch',
+  'super-admin/campaigns': 'internal-campaigns',
+  'super-admin/billing': 'internal-billing',
+  'super-admin/integrations': 'internal-integrations',
+  'super-admin/system-health': 'internal-system-health',
+  'super-admin/audit-log': 'internal-audit-log',
+  'super-admin/access': 'internal-access',
+  'super-admin/account': 'internal-account',
+  internal: 'internal-overview',
+  'internal/login': 'internal-overview',
+  'internal/overview': 'internal-overview',
+  'internal/companies': 'internal-companies',
+  'internal/users': 'internal-users',
+  'internal/ai': 'internal-ai',
+  'internal/calls': 'internal-calls',
+  'internal/dispatch': 'internal-dispatch',
+  'internal/campaigns': 'internal-campaigns',
+  'internal/billing': 'internal-billing',
+  'internal/integrations': 'internal-integrations',
+  'internal/system-health': 'internal-system-health',
+  'internal/audit-log': 'internal-audit-log',
+  'internal/access': 'internal-access',
+  'internal/account': 'internal-account',
 };
 
 /** Resolve a pathname (e.g. location.pathname) to a SECTIONS id. */

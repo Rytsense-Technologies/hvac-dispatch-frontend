@@ -3,7 +3,7 @@
 // this script cannot read, plus a CSRF token kept in memory. See FRONTEND_LOGIN.md for the full flow.
 // The sections themselves (what they are, which role may open them) live in ./routes.js.
 import { Component, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { api, setCsrf, onSessionExpired } from '../lib/api.js';
+import { api, setCsrf, onSessionExpired, onSuspended } from '../lib/api.js';
 import { setZone } from '../lib/format.js';
 import { session, can, SECTION_ROLES } from '../lib/session.js';
 import { Badge, Icon, SectionTabs, Toasts } from '../components/index.js';
@@ -16,6 +16,10 @@ import {
   sectionIdFromPath,
 } from './routes.js';
 import { usePathname, navigate } from './router.js';
+import InternalShell from './InternalShell.jsx';
+import { internalApi, onInternalSessionExpired } from '../lib/internalApi.js';
+import { internalSession } from './internalSession.js';
+import { InternalLoginScreen, InternalTwoFactorRequiredScreen, InternalSetPasswordScreen } from './InternalAuth.jsx';
 
 const allowedIn = (section) => !SECTION_ROLES[section.id] || can(...SECTION_ROLES[section.id]);
 
@@ -78,6 +82,7 @@ const INSECURE_ADDRESS = typeof window !== 'undefined' && window.isSecureContext
 function LoginForm({ message, setupOpen, signupOpen, onSignedIn, onRegister, onSignup, onForgot }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [text, setText] = useState(message || '');
   const [techLink, setTechLink] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -117,26 +122,44 @@ function LoginForm({ message, setupOpen, signupOpen, onSignedIn, onRegister, onS
   };
 
   return (
-    <form id="loginForm" className="card login__box" onSubmit={submit}>
-      <h1>HVAC Dispatch</h1>
-      <p className="muted">Sign in with your email and password.</p>
+    <form id="loginForm" className="login__box" onSubmit={submit}>
+      <h1>Welcome back</h1>
+      <p className="muted">Sign in to your workspace.</p>
       <div className="field">
-        <label htmlFor="loginEmail">Email</label>
-        <input id="loginEmail" ref={field} type="email" autoComplete="username" required maxLength={255} value={email} onChange={(e) => setEmail(e.target.value)} />
+        <label htmlFor="loginEmail">Email address</label>
+        <input id="loginEmail" ref={field} type="email" autoComplete="username" required maxLength={255} placeholder="you@company.com" value={email} onChange={(e) => setEmail(e.target.value)} />
       </div>
       <div className="field">
-        <label htmlFor="loginPassword">Password</label>
-        <input id="loginPassword" type="password" autoComplete="current-password" required maxLength={256} value={password} onChange={(e) => setPassword(e.target.value)} />
+        <div className="login__field-head">
+          <label htmlFor="loginPassword">Password</label>
+          <a href="#" className="login__forgot" onClick={(e) => { e.preventDefault(); onForgot(); }}>Forgot password?</a>
+        </div>
+        <div className="login__password-wrap">
+          <input
+            id="loginPassword"
+            type={showPassword ? 'text' : 'password'}
+            autoComplete="current-password"
+            required
+            maxLength={256}
+            placeholder="Enter your password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <button type="button" className="login__show-btn" onClick={() => setShowPassword((v) => !v)}>
+            {showPassword ? 'Hide' : 'Show'}
+          </button>
+        </div>
       </div>
       {INSECURE_ADDRESS ? <p id="insecureNote" className="note" role="note">This page is not encrypted (plain http). That is fine for testing, but anyone on the network can read what you type: use an <strong>https</strong> address for real use.</p> : null}
       <p id="loginMessage" className="note-line" role="alert">{text}{techLink ? <> <a href="/tech">Open the technician page</a>.</> : null}</p>
       <button className="btn btn--primary" type="submit" disabled={busy}>Sign in</button>
-      <p className="muted small row between">
-        <a href="#" onClick={(e) => { e.preventDefault(); onForgot(); }}>Forgot your password?</a>
-        {setupOpen ? <a href="#" onClick={(e) => { e.preventDefault(); onRegister(); }}>Register the first admin</a> : null}
-      </p>
+      {setupOpen ? <p className="muted small"><a href="#" onClick={(e) => { e.preventDefault(); onRegister(); }}>Register the first admin</a></p> : null}
       {signupOpen ? <p className="muted small">New company? <a href="#" onClick={(e) => { e.preventDefault(); onSignup(); }}>Create your company</a></p> : null}
       <p className="muted small">Test the phone assistant: <a href="/test">Test</a> (or <a href="call.html">call.html</a>)</p>
+      <p className="login__superadmin muted small">
+        Rytsense internal team? <a href="/internal/login">Super admin access →</a>
+        <br />Uses the separate internal site's access controls.
+      </p>
     </form>
   );
 }
@@ -167,7 +190,7 @@ function RegisterForm({ codeRequired, onRegistered, onBack }) {
   };
 
   return (
-    <form className="card login__box" autoComplete="off" onSubmit={submit}>
+    <form className="login__box" autoComplete="off" onSubmit={submit}>
       <h1>Register the first admin</h1>
       <p className="muted">This sets up the console. It only works once - as soon as an admin exists, this page closes for good.</p>
       <div className="field"><label htmlFor="regName">Name</label><input id="regName" type="text" required maxLength={160} {...bind('name')} /></div>
@@ -208,7 +231,7 @@ function SignupForm({ onBack }) {
 
   if (done) {
     return (
-      <div className="card login__box">
+      <div className="login__box">
         <h1>Check your email</h1>
         <p role="status">{done}</p>
         <p className="muted small"><a href="#" onClick={(e) => { e.preventDefault(); onBack(); }}>Back to sign in</a></p>
@@ -216,7 +239,7 @@ function SignupForm({ onBack }) {
     );
   }
   return (
-    <form className="card login__box" autoComplete="off" onSubmit={submit}>
+    <form className="login__box" autoComplete="off" onSubmit={submit}>
       <h1>Create your company</h1>
       <p className="muted">Your company gets its own private space: its people and its data are never shown to any other company. We email you a link to confirm; nothing is created until you open it.</p>
       <div className="field"><label htmlFor="suCompany">Company name</label><input id="suCompany" type="text" autoComplete="organization" required maxLength={120} {...bind('company')} /></div>
@@ -250,7 +273,7 @@ function ForgotForm({ onBack }) {
   };
 
   return (
-    <form className="card login__box" autoComplete="off" onSubmit={submit}>
+    <form className="login__box" autoComplete="off" onSubmit={submit}>
       <h1>Forgot your password?</h1>
       {sent ? (
         <p>If that email has an account, a reset link is on its way. It works once, for 24 hours.</p>
@@ -264,6 +287,22 @@ function ForgotForm({ onBack }) {
       )}
       <p className="muted small"><a href="#" onClick={(e) => { e.preventDefault(); onBack(); }}>Back to sign in</a></p>
     </form>
+  );
+}
+
+// A 403 said the company itself is suspended - at sign-in or mid-session. A full-page notice, not a
+// form error: nothing about the company (or anyone's data) is shown behind it.
+function SuspendedScreen({ message, onSignOut }) {
+  return (
+    <main className="login">
+      <div className="login__panel" style={{ gridColumn: '1 / -1' }}>
+        <div className="login__box">
+          <h1>Account suspended</h1>
+          <p>{message || 'This account is suspended. Please contact Rytsense support.'}</p>
+          <button className="btn btn--primary" type="button" onClick={onSignOut}>Sign out</button>
+        </div>
+      </div>
+    </main>
   );
 }
 
@@ -288,10 +327,39 @@ function AuthScreen({ message, onSignedIn }) {
 
   return (
     <main id="login" className="login">
-      {view === 'login' && <LoginForm message={message} setupOpen={!!setup?.open} signupOpen={signupOpen} onSignedIn={onSignedIn} onRegister={() => setView('register')} onSignup={() => setView('signup')} onForgot={() => setView('forgot')} />}
-      {view === 'signup' && <SignupForm onBack={() => setView('login')} />}
-      {view === 'register' && <RegisterForm codeRequired={!!setup?.code_required} onRegistered={onSignedIn} onBack={() => setView('login')} />}
-      {view === 'forgot' && <ForgotForm onBack={() => setView('login')} />}
+      <div className="login__aside">
+        <div className="login__brand"><span className="login__brand-glyph" aria-hidden="true">◈</span><span className="login__brand-name">rytsense</span></div>
+        <div className="login__eyebrow">HOME SERVICES, CONNECTED</div>
+        <h1 className="login__headline">Your team.<br />In sync.</h1>
+        <p className="login__tagline">One place for every call, customer and service visit.</p>
+        <div className="login__mock" aria-hidden="true">
+          <div className="login__mock-head">
+            <strong>A well-planned day</strong>
+            <span className="login__mock-tag">Sample schedule</span>
+          </div>
+          <div className="login__mock-row">
+            <span className="login__mock-bar login__mock-bar--green" />
+            <span>
+              <strong>AC maintenance</strong>
+              <small>Mike · Scheduled</small>
+            </span>
+          </div>
+          <div className="login__mock-row">
+            <span className="login__mock-bar login__mock-bar--amber" />
+            <span>
+              <strong>Customer callback</strong>
+              <small>Office team · Ready for review</small>
+            </span>
+          </div>
+        </div>
+        <p className="login__foot-tagline">Built for the people behind every service.</p>
+      </div>
+      <div className="login__panel">
+        {view === 'login' && <LoginForm message={message} setupOpen={!!setup?.open} signupOpen={signupOpen} onSignedIn={onSignedIn} onRegister={() => setView('register')} onSignup={() => setView('signup')} onForgot={() => setView('forgot')} />}
+        {view === 'signup' && <SignupForm onBack={() => setView('login')} />}
+        {view === 'register' && <RegisterForm codeRequired={!!setup?.code_required} onRegistered={onSignedIn} onBack={() => setView('login')} />}
+        {view === 'forgot' && <ForgotForm onBack={() => setView('login')} />}
+      </div>
     </main>
   );
 }
@@ -534,6 +602,46 @@ function Shell({ timezone, onSignOut }) {
 export default function App() {
   // 'checking' until the first session lookup answers; then 'in' or 'out'.
   const [state, setState] = useState({ phase: 'checking', message: '', timezone: '' });
+  const path = usePathname();
+  const pathOnly = path.split('?')[0];
+  const BARE_INTERNAL_PATHS = ['/companies', '/dispatch', '/system-health', '/audit-log', '/access', '/ai'];
+  const isInternalPath = pathOnly === '/super-admin' || pathOnly.startsWith('/super-admin/')
+    || pathOnly === '/internal' || pathOnly.startsWith('/internal/')
+    || BARE_INTERNAL_PATHS.includes(pathOnly);
+  const isSetPasswordPath = pathOnly === '/internal/set-password' || pathOnly === '/super-admin/set-password';
+
+  // The internal (super admin) console's own session - entirely separate from the company console's.
+  // phase: checking | out | needs2fa | in | unavailable (server has INTERNAL_ENABLED off)
+  const [internalPhase, setInternalPhase] = useState('checking');
+
+  const bootstrapInternal = useCallback(async () => {
+    setInternalPhase('checking');
+    try {
+      const data = await internalApi('/auth/me');
+      internalSession.staff = data;
+      setInternalPhase(data.must_set_up_two_factor ? 'needs2fa' : 'in');
+    } catch (error) {
+      internalSession.staff = null;
+      setInternalPhase(error.status === 404 ? 'unavailable' : 'out');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isInternalPath || isSetPasswordPath) return;
+    bootstrapInternal();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isInternalPath, isSetPasswordPath]);
+
+  useEffect(() => {
+    let expiredShown = false;
+    onInternalSessionExpired(() => {
+      if (!internalSession.staff || expiredShown) return;
+      expiredShown = true;
+      internalSession.staff = null;
+      setInternalPhase('out');
+      setTimeout(() => { expiredShown = false; }, 1000);
+    });
+  }, []);
 
   const leave = useCallback((message) => {
     session.role = session.actor = session.tenant = session.user = null;
@@ -552,6 +660,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    // A 403 saying the company itself is suspended - at sign-in or mid-session - replaces the whole
+    // page with a full-page notice, never a form error or the data behind it.
+    onSuspended((message) => {
+      session.role = session.actor = session.tenant = session.user = null;
+      setCsrf(null);
+      setState({ phase: 'suspended', message, timezone: '' });
+    });
     // A 401 anywhere else means the session ended (timed out, disabled, or the password was reset
     // elsewhere) - including a technician's own /v1/tech/* calls, which should send them back to sign in.
     let expiredShown = false;
@@ -590,9 +705,62 @@ export default function App() {
     leave('You are signed out.');
   };
 
+  // The Internal (super admin) console: its own session, its own login (with 2FA), entirely separate
+  // from the company console above.
+  if (isSetPasswordPath) {
+    return (
+      <>
+        <InternalSetPasswordScreen />
+        <Toasts />
+      </>
+    );
+  }
+  if (isInternalPath) {
+    if (internalPhase === 'unavailable') {
+      return (
+        <>
+          <main className="login"><div className="login__panel" style={{ gridColumn: '1 / -1' }}><div className="login__box"><h1>The internal console is not available</h1></div></div></main>
+          <Toasts />
+        </>
+      );
+    }
+    if (internalPhase === 'checking') {
+      return <><div className="login" /><Toasts /></>;
+    }
+    if (internalPhase === 'out') {
+      return (
+        <>
+          <InternalLoginScreen onSignedIn={() => bootstrapInternal()} />
+          <Toasts />
+        </>
+      );
+    }
+    if (internalPhase === 'needs2fa') {
+      return (
+        <>
+          <InternalTwoFactorRequiredScreen onDone={() => bootstrapInternal()} />
+          <Toasts />
+        </>
+      );
+    }
+    const section = findSection(sectionIdFromPath(pathOnly));
+    return (
+      <>
+        <InternalShell
+          section={section}
+          SectionBoundary={SectionBoundary}
+          path={path}
+          onSignedOut={() => { internalSession.staff = null; setInternalPhase('out'); }}
+        />
+        <Toasts />
+      </>
+    );
+  }
+
   return (
     <>
       {state.phase === 'out' && <AuthScreen message={state.message} onSignedIn={enter} />}
+      {state.phase === 'suspended' && <SuspendedScreen message={state.message} onSignOut={signOut} />}
       {state.phase === 'in' && <Shell timezone={state.timezone} onSignOut={signOut} />}
       <Toasts />
     </>

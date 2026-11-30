@@ -4,9 +4,13 @@
 // is first-party. The cookie cannot be read by this script; only the CSRF token is kept here, in memory, never in storage.
 let csrfToken = null;
 let onExpired = () => {};
+let onSuspendedHandler = () => {};
 
 export const setCsrf = (token) => { csrfToken = token || null; };
 export const onSessionExpired = (handler) => { onExpired = handler; };
+// A 403 whose detail says the company itself is suspended - shown as a full-page notice, not a form
+// error or a generic "your role cannot do that", whether it happens at sign-in or on any later request.
+export const onSuspended = (handler) => { onSuspendedHandler = handler; };
 
 export class ApiError extends Error {
   constructor(message, status) {
@@ -45,7 +49,9 @@ export async function api(path, { method = 'GET', params, body, headers = {} } =
     // /v1/auth/* covers sign-in, registration, "who am I" and password reset - an expected 401 happens there
     // before anyone is signed in, so it must not trigger the "your session ended" handling the rest of the app uses.
     if (response.status === 401 && !path.startsWith('/v1/auth/')) onExpired();
-    throw new ApiError(messageFrom(data, response.status), response.status);
+    const message = messageFrom(data, response.status);
+    if (response.status === 403 && /account is suspended/i.test(message)) onSuspendedHandler(message);
+    throw new ApiError(message, response.status);
   }
   return data;
 }

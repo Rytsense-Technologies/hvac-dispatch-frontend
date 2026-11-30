@@ -106,7 +106,7 @@ function confirmationOf(v) {
 function historyText(line) {
   if (line === null || line === undefined) return '';
   if (typeof line === 'string') return line;
-  return `${line.text ?? ''}${line.at ? ` · ${new Date(line.at).toLocaleString()}` : ''}`;
+  return `${line.text ?? ''}${line.at ? ` · ${formatDateTime(line.at)}` : ''}`; // company timezone, not the browser's
 }
 
 // ---- call about the visit (confirm / remind / reschedule) ----

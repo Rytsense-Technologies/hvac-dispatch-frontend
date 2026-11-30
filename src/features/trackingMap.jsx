@@ -5,6 +5,7 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { formatTime } from '../lib/format.js';
 
 const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors';
@@ -74,7 +75,7 @@ function draw(map, layer, technicians, signature) {
       L.polyline(trip.map((p) => [p.latitude, p.longitude]), { color: colour, weight: 3, opacity: 0.85, dashArray: '8 8' }).addTo(layer);
     }
     if (start) {
-      const at = start.at ? new Date(start.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
+      const at = start.at ? formatTime(start.at) : null; // the company's own timezone, not the browser's
       L.marker([start.latitude, start.longitude], { icon: flagIcon(), keyboard: false, zIndexOffset: 100 })
         .bindPopup(popup('Started here', tech.name, at ? `Set off ${at}` : null)).addTo(layer);
       bounds.push([start.latitude, start.longitude]);

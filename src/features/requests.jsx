@@ -48,7 +48,11 @@ function RequestDrawer({ item, alerts, reload, onClose }) {
   const r = item.service_request;
   const [, summaryText] = alertSummary(alerts);
   const failed = alerts.filter((a) => a.status === 'failed');
-  const canEdit = can('dispatcher', 'approver', 'admin');
+  // PATCH /v1/service-requests/{id} is dispatcher and admin only - the server refuses an approver's
+  // edit, so the edit form must not even be offered to them. Resending the emergency alert is a
+  // separate action, open to dispatcher, approver and admin.
+  const canEdit = can('dispatcher', 'admin');
+  const canResendAlert = can('dispatcher', 'approver', 'admin');
   const [status, setStatus] = useState(r.status);
   const [priority, setPriority] = useState(r.priority);
   const [notes, setNotes] = useState('');
@@ -61,7 +65,7 @@ function RequestDrawer({ item, alerts, reload, onClose }) {
           <div className="note note--bad" role="alert">
             <strong>Emergency: a person must handle this.</strong>
             <p>{`It is never scheduled by the planner. ${summaryText}.`}</p>
-            {canEdit && failed.length ? (
+            {canResendAlert && failed.length ? (
               <ActionButton
                 className="btn btn--danger"
                 action={async () => {

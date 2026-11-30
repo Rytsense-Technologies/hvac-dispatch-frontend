@@ -2,6 +2,7 @@
 // Greeting → priority queues → metrics → AI team strip → recent calls + to-dos →
 // extensions → operations detail (dispatch reports summary + date range, below the reference layout).
 import { useEffect, useRef, useState } from 'react';
+import PlatformOverview from './internal/overview.jsx';
 import { api } from '../lib/api.js';
 import {
   addDays,
@@ -375,6 +376,15 @@ function teamAvailabilityText(queues) {
 }
 
 export default function Dashboard() {
+  const [viewMode, setViewMode] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const q = new URLSearchParams(window.location.search).get('view');
+      if (q === 'workspace') return 'workspace';
+      if (q === 'superadmin' || q === 'platform') return 'superadmin';
+      return localStorage.getItem('overview_view_mode') || 'superadmin';
+    }
+    return 'superadmin';
+  });
   const [period, setPeriod] = useState('today');
   const [overview, setOverview] = useState({ status: 'loading' });
   const [extensions, setExtensions] = useState({ status: 'loading' });
@@ -446,8 +456,59 @@ export default function Dashboard() {
     ? `${customersNew} new · ${isWeek ? 'this week' : 'today'}`
     : 'Customer profiles';
 
+  const viewToggle = (
+    <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 14 }}>
+      <div style={{ display: 'inline-flex', background: '#f1f5f9', padding: '3px', borderRadius: 8, fontSize: '0.8rem' }}>
+        <button
+          type="button"
+          onClick={() => { setViewMode('superadmin'); localStorage.setItem('overview_view_mode', 'superadmin'); }}
+          style={{
+            padding: '5px 14px',
+            border: 'none',
+            borderRadius: 6,
+            cursor: 'pointer',
+            background: viewMode === 'superadmin' ? '#ffffff' : 'transparent',
+            color: viewMode === 'superadmin' ? '#0f172a' : '#64748b',
+            fontWeight: viewMode === 'superadmin' ? 600 : 400,
+            boxShadow: viewMode === 'superadmin' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+            fontFamily: 'inherit',
+          }}
+        >
+          Platform overview (Super admin)
+        </button>
+        <button
+          type="button"
+          onClick={() => { setViewMode('workspace'); localStorage.setItem('overview_view_mode', 'workspace'); }}
+          style={{
+            padding: '5px 14px',
+            border: 'none',
+            borderRadius: 6,
+            cursor: 'pointer',
+            background: viewMode === 'workspace' ? '#ffffff' : 'transparent',
+            color: viewMode === 'workspace' ? '#0f172a' : '#64748b',
+            fontWeight: viewMode === 'workspace' ? 600 : 400,
+            boxShadow: viewMode === 'workspace' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+            fontFamily: 'inherit',
+          }}
+        >
+          Workspace overview
+        </button>
+      </div>
+    </div>
+  );
+
+  if (viewMode === 'superadmin') {
+    return (
+      <div className="overview">
+        {viewToggle}
+        <PlatformOverview />
+      </div>
+    );
+  }
+
   return (
     <div className="overview">
+      {viewToggle}
       <PageHeader
         eyebrow="YOUR OPERATIONS CENTER"
         title={`${greetingWord()}, ${firstName}`}
