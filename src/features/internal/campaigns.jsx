@@ -262,15 +262,6 @@ export default function InternalCampaigns() {
               <Button className="btn btn--outline btn--small" onClick={() => setInspectCampaign(null)}>
                 Dismiss
               </Button>
-              <Button
-                className="btn btn--primary btn--small"
-                onClick={() => {
-                  toast(`Reviewed campaign: ${inspectCampaign.name}`);
-                  setInspectCampaign(null);
-                }}
-              >
-                Inspect configuration
-              </Button>
             </div>
           </div>
         </Dialog>

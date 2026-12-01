@@ -398,15 +398,6 @@ export default function PlatformOverview() {
               <Button className="btn btn--outline btn--small" onClick={() => setInspectItem(null)}>
                 Dismiss
               </Button>
-              <Button
-                className="btn btn--primary btn--small"
-                onClick={() => {
-                  toast(`Action initiated for ${inspectItem.company}.`);
-                  setInspectItem(null);
-                }}
-              >
-                Resolve issue
-              </Button>
             </div>
           </div>
         </Dialog>

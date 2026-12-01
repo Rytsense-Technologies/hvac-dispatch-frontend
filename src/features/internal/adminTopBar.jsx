@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
-import { session } from '../../lib/session.js';
-import { api } from '../../lib/api.js';
+import { internalSession } from '../../app/internalSession.js';
+import { internalApi } from '../../lib/internalApi.js';
 import { Icon, Badge } from '../../components/index.js';
 
 function getInitials(name) {
@@ -27,18 +27,20 @@ export default function AdminTopBar({ crumb }) {
     return () => document.removeEventListener('click', onDocClick);
   }, [menuOpen]);
 
-  const displayName = session.user?.name || session.actor || 'Ryan Keller';
+  const staff = internalSession.staff;
+  const displayName = staff?.name || 'Signed in';
   const initials = getInitials(displayName);
-  const userEmail = session.user?.email || 'admin@rytsense.com';
+  const userEmail = staff?.email || '';
+  const roleLabel = staff?.role_label || '';
 
   const handleSignOut = async () => {
     try {
-      await api('/v1/auth/session', { method: 'DELETE' });
+      await internalApi('/auth/logout', { method: 'POST' });
     } catch {
       // Local reset is sufficient
     }
-    session.role = session.actor = session.tenant = session.user = null;
-    window.location.href = '/';
+    internalSession.staff = null;
+    window.location.href = '/internal/login';
   };
 
   return (
@@ -81,19 +83,19 @@ export default function AdminTopBar({ crumb }) {
             <div className="identity__menu" role="menu" style={{ minWidth: 220 }}>
               <div className="identity__menu-header">
                 <strong>{displayName}</strong>
-                <Badge text="Super admin" tone="info" />
+                {roleLabel ? <Badge text={roleLabel} tone="info" /> : null}
                 <small className="block muted" style={{ display: 'block', marginTop: 4 }}>
                   {userEmail}
                 </small>
               </div>
               <a
-                href="/overview"
+                href="/internal/account"
                 className="identity__menu-item"
                 role="menuitem"
                 onClick={() => setMenuOpen(false)}
               >
                 <Icon name="overview" />
-                <span>Workspace console</span>
+                <span>My account</span>
               </a>
               <button
                 type="button"

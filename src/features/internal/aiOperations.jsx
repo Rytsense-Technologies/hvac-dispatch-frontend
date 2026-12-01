@@ -302,15 +302,6 @@ export default function InternalAiOperations() {
               <Button className="btn btn--outline btn--small" onClick={() => setSelectedAgent(null)}>
                 Dismiss
               </Button>
-              <Button
-                className="btn btn--primary btn--small"
-                onClick={() => {
-                  toast(`Saved diagnostic check for ${selectedAgent.agent}`);
-                  setSelectedAgent(null);
-                }}
-              >
-                Inspect configuration
-              </Button>
             </div>
           </div>
         </Dialog>

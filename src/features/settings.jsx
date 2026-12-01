@@ -2,7 +2,7 @@
 // Wired to the real /v1/settings API throughout - no sample data: an empty section shows an honest
 // "Nothing set up yet" state with the action to fill it in, never invented names or numbers.
 import { useEffect, useState } from 'react';
-import { api } from '../lib/api.js';
+import { api, setCsrf } from '../lib/api.js';
 import { can } from '../lib/session.js';
 import { toast } from '../components/index.js';
 import { JobberCard, GoHighLevelCard } from './leads.jsx';
@@ -132,6 +132,13 @@ export default function Settings() {
 
   // Team access
   const [teamList, setTeamList] = useState({ status: 'idle' });
+
+  // Your password (this account only - not a workspace setting)
+  const [pwCurrent, setPwCurrent] = useState('');
+  const [pwNext, setPwNext] = useState('');
+  const [pwConfirm, setPwConfirm] = useState('');
+  const [pwText, setPwText] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
 
   // ServiceTitan modal state (plan preview only - no real integration yet)
   const [stRecords, setStRecords] = useState({ customers: true, jobs: true, team: true });
@@ -338,6 +345,26 @@ export default function Settings() {
     }
   };
 
+  const submitPasswordChange = async (e) => {
+    e.preventDefault();
+    if (pwNext !== pwConfirm) {
+      setPwText('The passwords do not match.');
+      setPwCurrent(''); setPwNext(''); setPwConfirm('');
+      return;
+    }
+    setPwBusy(true);
+    try {
+      const data = await api('/v1/auth/change-password', { method: 'POST', body: { current_password: pwCurrent, new_password: pwNext } });
+      setCsrf(data.csrf_token);
+      setPwText(data.message || 'Your password was changed and your other sessions were signed out.');
+    } catch (error) {
+      setPwText(error.message);
+    } finally {
+      setPwBusy(false);
+      setPwCurrent(''); setPwNext(''); setPwConfirm('');
+    }
+  };
+
   const handleSaveServiceTitanPlan = async () => {
     const selected = [];
     if (stRecords.customers) selected.push('customers');
@@ -400,6 +427,7 @@ export default function Settings() {
         <SettingsRow title="Notifications" subtitle={notificationsSummaryText(notifications)} onAction={openAlerts} />
         <SettingsRow title="Connected systems" subtitle={connectedSummaryText(connected)} onAction={openConnected} />
         <SettingsRow title="Team access" subtitle={teamSummaryText(team)} onAction={openTeam} />
+        <SettingsRow title="Your password" subtitle="Change your own sign-in password" actionLabel="Change" onAction={() => { setPwText(''); setActiveModal('password'); }} />
       </div>
 
       {/* Card 2: Billing & payments */}
@@ -822,6 +850,50 @@ export default function Settings() {
             <div className="settings-modal-footer">
               <button type="button" className="settings-btn" onClick={() => setActiveModal(null)}>Close</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Your password modal */}
+      {activeModal === 'password' && (
+        <div className="settings-modal-overlay" onClick={() => setActiveModal(null)}>
+          <div className="settings-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="settings-modal-head">
+              <div>
+                <div className="settings-modal-eyebrow">YOUR ACCOUNT</div>
+                <h2 className="settings-modal-title">Change password</h2>
+              </div>
+              <button type="button" className="settings-modal-close" onClick={() => setActiveModal(null)}>×</button>
+            </div>
+            <form onSubmit={submitPasswordChange}>
+              <div className="settings-modal-body">
+                <p className="muted" style={{ fontSize: '0.85rem', margin: 0 }}>Every other session of yours ends. This browser stays signed in.</p>
+                <div>
+                  <label className="label">Current password</label>
+                  <input type="password" autoComplete="current-password" required value={pwCurrent} onChange={(e) => setPwCurrent(e.target.value)} style={inputStyle} />
+                </div>
+                <div>
+                  <label className="label">New password</label>
+                  <input type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={pwNext} onChange={(e) => setPwNext(e.target.value)} style={inputStyle} />
+                </div>
+                <div>
+                  <label className="label">New password again</label>
+                  <input type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={pwConfirm} onChange={(e) => setPwConfirm(e.target.value)} style={inputStyle} />
+                </div>
+                {pwText ? <p role="alert" style={{ margin: 0, color: /changed/i.test(pwText) ? '#16a34a' : '#b91c1c' }}>{pwText}</p> : null}
+              </div>
+              <div className="settings-modal-footer">
+                <button type="button" className="settings-btn" onClick={() => setActiveModal(null)}>Close</button>
+                <button
+                  type="submit"
+                  className="settings-btn"
+                  style={{ background: '#0284c7', color: '#ffffff', borderColor: '#0284c7' }}
+                  disabled={pwBusy}
+                >
+                  {pwBusy ? 'Changing…' : 'Change password'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

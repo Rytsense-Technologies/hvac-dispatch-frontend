@@ -283,15 +283,6 @@ export default function DispatchJobs() {
               <Button className="btn btn--outline btn--small" onClick={() => setSelectedJob(null)}>
                 Dismiss
               </Button>
-              <Button
-                className="btn btn--primary btn--small"
-                onClick={() => {
-                  toast(`Opened ${selectedJob.code} in workspace dispatch`);
-                  setSelectedJob(null);
-                }}
-              >
-                Inspect in workspace
-              </Button>
             </div>
           </div>
         </Dialog>

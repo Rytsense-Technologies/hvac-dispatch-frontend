@@ -275,15 +275,6 @@ export default function InternalIntegrations() {
               <Button className="btn btn--outline btn--small" onClick={() => setInspectIntegration(null)}>
                 Dismiss
               </Button>
-              <Button
-                className="btn btn--primary btn--small"
-                onClick={() => {
-                  toast(`Sync initiated for ${inspectIntegration.provider} (${inspectIntegration.company})`);
-                  setInspectIntegration(null);
-                }}
-              >
-                Trigger manual sync
-              </Button>
             </div>
           </div>
         </Dialog>

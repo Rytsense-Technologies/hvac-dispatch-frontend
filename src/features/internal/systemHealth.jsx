@@ -267,15 +267,6 @@ export default function InternalSystemHealth() {
               <Button className="btn btn--outline btn--small" onClick={() => setInvestigatingItem(null)}>
                 Dismiss
               </Button>
-              <Button
-                className="btn btn--primary btn--small"
-                onClick={() => {
-                  toast(`Resolution workflow initiated for ${investigatingItem.company}`);
-                  setInvestigatingItem(null);
-                }}
-              >
-                Mark resolved
-              </Button>
             </div>
           </div>
         </Dialog>

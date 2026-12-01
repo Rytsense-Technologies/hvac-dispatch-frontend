@@ -13,14 +13,51 @@ function cooldownText(seconds) {
 export function InternalLoginScreen({ onSignedIn, message }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [step, setStep] = useState('password'); // 'password' | '2fa'
+  const [step, setStep] = useState('password'); // 'password' | '2fa' | 'forgot'
   const [challenge, setChallenge] = useState(null);
   const [code, setCode] = useState('');
   const [text, setText] = useState(message || '');
   const [busy, setBusy] = useState(false);
   const field = useRef(null);
 
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotText, setForgotText] = useState('');
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotNextAllowedAt, setForgotNextAllowedAt] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+
   useEffect(() => { field.current?.focus(); }, [step]);
+
+  // Keeps the "send again" cooldown countdown live without needing any other state change.
+  useEffect(() => {
+    if (step !== 'forgot' || !forgotNextAllowedAt) return undefined;
+    const id = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(id);
+  }, [step, forgotNextAllowedAt]);
+
+  const submitForgot = async (e) => {
+    e.preventDefault();
+    setForgotBusy(true);
+    try {
+      const data = await internalApi('/auth/forgot-password', { method: 'POST', body: { email: forgotEmail.trim() } });
+      setForgotText(data.message || 'If that email has an account, a reset link is on its way.');
+      setForgotNextAllowedAt(Date.now() + 5 * 60 * 1000);
+    } catch (error) {
+      if (error.status === 404) {
+        setForgotText('The internal console is not available');
+      } else if (error.status === 429) {
+        setForgotText(error.message);
+        setForgotNextAllowedAt(Date.now() + (error.retryAfter ? error.retryAfter * 1000 : 60 * 1000));
+      } else {
+        setForgotText(error.message);
+      }
+    } finally {
+      setForgotBusy(false);
+      setNow(Date.now());
+    }
+  };
+
+  const forgotCooldownLeft = Math.max(0, Math.ceil((forgotNextAllowedAt - now) / 60000));
 
   const submitPassword = async (e) => {
     e.preventDefault();
@@ -81,7 +118,27 @@ export function InternalLoginScreen({ onSignedIn, message }) {
             </div>
             <p className="note-line" role="alert">{text}</p>
             <button className="btn btn--primary" type="submit" disabled={busy}>Sign in</button>
+            <p className="muted small">
+              <a href="#" onClick={(e) => { e.preventDefault(); setForgotText(''); setStep('forgot'); }}>Forgot password?</a>
+            </p>
             <p className="muted small"><a href="/overview">Back to the company console</a></p>
+          </form>
+        ) : step === 'forgot' ? (
+          <form className="login__box" onSubmit={submitForgot}>
+            <h1>Reset your password</h1>
+            <p className="muted">Enter your email and we'll send a reset link if an account matches.</p>
+            <div className="field">
+              <label htmlFor="forgotEmail">Email</label>
+              <input id="forgotEmail" ref={field} type="email" autoComplete="username" required maxLength={255} value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} />
+            </div>
+            {forgotText ? <p role="status" style={{ margin: 0 }}>{forgotText}</p> : null}
+            <button className="btn btn--primary" type="submit" disabled={forgotBusy || forgotCooldownLeft > 0}>
+              {forgotCooldownLeft > 0 ? `Sent — try again in ${forgotCooldownLeft} minute${forgotCooldownLeft === 1 ? '' : 's'}` : (forgotBusy ? 'Sending…' : 'Send reset link')}
+            </button>
+            <p className="muted small">The link works once, for 1 hour.</p>
+            <p className="muted small">Two-factor sign-in stays on: keep your authenticator app or a recovery code ready.</p>
+            {forgotCooldownLeft > 0 ? <p className="muted small">If nothing arrives, ask a super admin.</p> : null}
+            <p className="muted small"><a href="#" onClick={(e) => { e.preventDefault(); setStep('password'); setText(''); }}>Back to sign in</a></p>
           </form>
         ) : (
           <form className="login__box" onSubmit={submitCode}>

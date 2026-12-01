@@ -1,7 +1,7 @@
 // Technician portal (/tech): the signed-in technician's own day, from the technician-only APIs
 // (/v1/tech/*). These never see another technician's jobs - a wrong id just 404s.
 import { useState, useEffect, useRef } from 'react';
-import { api } from '../lib/api.js';
+import { api, setCsrf } from '../lib/api.js';
 import { formatDateTime, formatTime, formatDay, leaveRangeText, summarizeLeaveResult } from '../lib/format.js';
 import { toast, Dialog, Button, ActionButton, Spinner, Note } from '../components/index.js';
 
@@ -108,6 +108,13 @@ export default function TechPortal() {
 
   const [contactOpen, setContactOpen] = useState(false);
   const [officeMsg, setOfficeMsg] = useState('');
+
+  const [pwOpen, setPwOpen] = useState(false);
+  const [pwCurrent, setPwCurrent] = useState('');
+  const [pwNext, setPwNext] = useState('');
+  const [pwConfirm, setPwConfirm] = useState('');
+  const [pwText, setPwText] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
 
   const [leave, setLeave] = useState([]);
   const [leaveOpen, setLeaveOpen] = useState(false);
@@ -288,6 +295,26 @@ export default function TechPortal() {
     toast('Note sent to dispatch office.');
     setOfficeMsg('');
     setContactOpen(false);
+  };
+
+  const submitPasswordChange = async (e) => {
+    e.preventDefault();
+    if (pwNext !== pwConfirm) {
+      setPwText('The passwords do not match.');
+      setPwCurrent(''); setPwNext(''); setPwConfirm('');
+      return;
+    }
+    setPwBusy(true);
+    try {
+      const data = await api('/v1/tech/change-password', { method: 'POST', body: { current_password: pwCurrent, new_password: pwNext } });
+      setCsrf(data.csrf_token);
+      setPwText(data.message || 'Your password was changed and your other sessions were signed out.');
+    } catch (error) {
+      setPwText(error.message);
+    } finally {
+      setPwBusy(false);
+      setPwCurrent(''); setPwNext(''); setPwConfirm('');
+    }
   };
 
   const handleSubmitLeave = async (e) => {
@@ -490,6 +517,13 @@ export default function TechPortal() {
               )}
               <button type="button" className="tech-contact-link" onClick={() => setContactOpen(true)}>
                 Contact office
+              </button>
+            </div>
+
+            <div className="tech-widget-card">
+              <h3 className="tech-widget-title">My profile</h3>
+              <button type="button" className="tech-contact-link" onClick={() => { setPwText(''); setPwOpen(true); }}>
+                Change password
               </button>
             </div>
           </div>
@@ -793,6 +827,34 @@ export default function TechPortal() {
       )}
 
       {/* Contact Office Modal */}
+      {pwOpen && (
+        <Dialog title="Change password" onClose={() => setPwOpen(false)}>
+          <div style={{ padding: '4px 0' }}>
+            <p style={{ fontSize: '0.85rem', color: '#64748b', margin: '0 0 14px 0' }}>
+              Every other session of yours ends. This browser stays signed in.
+            </p>
+            <form onSubmit={submitPasswordChange} className="stack">
+              <div className="field">
+                <label htmlFor="techPwCurrent">Current password</label>
+                <input id="techPwCurrent" type="password" autoComplete="current-password" required value={pwCurrent} onChange={(e) => setPwCurrent(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="techPwNext">New password</label>
+                <input id="techPwNext" type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={pwNext} onChange={(e) => setPwNext(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="techPwConfirm">New password again</label>
+                <input id="techPwConfirm" type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={pwConfirm} onChange={(e) => setPwConfirm(e.target.value)} />
+              </div>
+              {pwText ? <p role="alert" style={{ margin: 0, color: /changed/i.test(pwText) ? '#16a34a' : '#b91c1c' }}>{pwText}</p> : null}
+              <div className="right">
+                <Button className="btn btn--primary btn--small" type="submit" disabled={pwBusy}>{pwBusy ? 'Changing…' : 'Change password'}</Button>
+              </div>
+            </form>
+          </div>
+        </Dialog>
+      )}
+
       {contactOpen && (
         <Dialog title="Contact Dispatch Office" onClose={() => setContactOpen(false)}>
           <div style={{ padding: '4px 0' }}>

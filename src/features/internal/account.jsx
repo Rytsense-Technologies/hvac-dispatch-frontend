@@ -17,6 +17,7 @@ const EVENT_LABEL = {
   'auth.recovery_codes_renewed': 'New recovery codes',
   'auth.session_ended': 'Session ended',
   'auth.signed_out_everywhere': 'Signed out everywhere',
+  'auth.reset_requested': 'Reset link requested',
 };
 
 function eventLabel(e) {

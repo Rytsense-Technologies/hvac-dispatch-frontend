@@ -315,18 +315,12 @@ export default function UsersAccess() {
               </div>
             </div>
 
+            <p className="muted small" style={{ margin: '0 0 12px 0' }}>
+              To reset this person's password, open their company's page and use the People tab.
+            </p>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', borderTop: '1px solid #f1f5f9', paddingTop: 14 }}>
               <Button className="btn btn--outline btn--small" onClick={() => setInspectUser(null)}>
                 Dismiss
-              </Button>
-              <Button
-                className="btn btn--primary btn--small"
-                onClick={() => {
-                  toast(`Sent password reset link to ${inspectUser.email}`);
-                  setInspectUser(null);
-                }}
-              >
-                Reset password
               </Button>
             </div>
           </div>

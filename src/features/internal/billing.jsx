@@ -296,15 +296,6 @@ export default function InternalBilling() {
               <Button className="btn btn--outline btn--small" onClick={() => setSelectedAccount(null)}>
                 Dismiss
               </Button>
-              <Button
-                className="btn btn--primary btn--small"
-                onClick={() => {
-                  toast(`Retried invoice for ${selectedAccount.company}`);
-                  setSelectedAccount(null);
-                }}
-              >
-                Retry charge
-              </Button>
             </div>
           </div>
         </Dialog>
