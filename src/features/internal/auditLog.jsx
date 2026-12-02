@@ -1,271 +1,161 @@
-// Super-admin (Internal Control) Audit log matching reference design exactly
-// (media_1795005500158_f34239df.png).
-import { useState, useMemo } from 'react';
+// Super-admin (Internal Control) Audit log - wired to the real /internal/v1/audit API.
+// Cursor-paged (before_id), not offset/limit - each "Load older" fetches the page before the
+// oldest row currently shown.
+import { useEffect, useState } from 'react';
 import { Dialog, Button, toast } from '../../components/index.js';
 import AdminTopBar from './adminTopBar.jsx';
+import { internalApi, internalDownload } from '../../lib/internalApi.js';
+import { canInternal } from '../../app/internalSession.js';
 
-const REFERENCE_AUDIT_LOGS = [
-  {
-    id: 'log-1',
-    time: 'Today · 9:42 AM',
-    actor: 'Support admin',
-    actorEmail: 'support-admin@rytsense.internal',
-    action: 'Reviewed integration exception',
-    company: 'Brightline Home Services',
-    companyScopeKey: 'brightline',
-    reason: 'Authorization expired',
-    ipAddress: '192.168.1.104',
-    sessionDuration: '6m 20s',
-    details: 'Viewed Jobber OAuth token expiration exception and verified failure logs before generating re-authorization reminder.',
-  },
-  {
-    id: 'log-2',
-    time: 'Today · 8:30 AM',
-    actor: 'Platform admin',
-    actorEmail: 'platform-admin@rytsense.internal',
-    action: 'Reviewed trial configuration',
-    company: 'Summit Heating & Air',
-    companyScopeKey: 'summit',
-    reason: 'Onboarding support',
-    ipAddress: '192.168.1.58',
-    sessionDuration: '14m 10s',
-    details: 'Inspected customer workspace onboarding checklist and verified initial voice assistant routing setup.',
-  },
-];
+const PAGE_SIZE = 50;
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 
 export default function InternalAuditLog() {
-  const [companyScope, setCompanyScope] = useState('all');
-  const [activityPeriod, setActivityPeriod] = useState('7d');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [rows, setRows] = useState([]);
+  const [status, setStatus] = useState('loading'); // loading | ready | error | loading-more
+  const [error, setError] = useState(null);
+  const [hasMore, setHasMore] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [selectedLog, setSelectedLog] = useState(null);
 
-  const resetFilters = () => {
-    setCompanyScope('all');
-    setActivityPeriod('7d');
-    setSearchQuery('');
-    toast('Filters reset.');
+  const loadFirst = () => {
+    setStatus('loading');
+    internalApi('/audit', { params: { limit: PAGE_SIZE } })
+      .then((data) => {
+        const items = data.items || [];
+        setRows(items);
+        setHasMore(items.length === PAGE_SIZE);
+        setStatus('ready');
+      })
+      .catch((err) => { setError(err); setStatus('error'); });
   };
 
-  const filteredLogs = useMemo(() => {
-    return REFERENCE_AUDIT_LOGS.filter((item) => {
-      if (companyScope !== 'all' && item.companyScopeKey !== companyScope) {
-        return false;
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchesAction = item.action.toLowerCase().includes(q);
-        const matchesReason = item.reason.toLowerCase().includes(q);
-        const matchesActor = item.actor.toLowerCase().includes(q);
-        const matchesCompany = item.company.toLowerCase().includes(q);
-        if (!matchesAction && !matchesReason && !matchesActor && !matchesCompany) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [companyScope, searchQuery]);
+  useEffect(() => { loadFirst(); }, []);
 
-  const scopeLabel = useMemo(() => {
-    if (companyScope === 'comfort') return 'Comfort Home Services';
-    if (companyScope === 'summit') return 'Summit Heating & Air';
-    if (companyScope === 'brightline') return 'Brightline Home Services';
-    return 'All companies';
-  }, [companyScope]);
+  const loadMore = () => {
+    if (rows.length === 0) return;
+    setStatus('loading-more');
+    const beforeId = rows[rows.length - 1].id;
+    internalApi('/audit', { params: { limit: PAGE_SIZE, before_id: beforeId } })
+      .then((data) => {
+        const items = data.items || [];
+        setRows((r) => [...r, ...items]);
+        setHasMore(items.length === PAGE_SIZE);
+        setStatus('ready');
+      })
+      .catch((err) => { setError(err); setStatus('error'); });
+  };
+
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const blob = await internalDownload('/audit/export');
+      downloadBlob(blob, 'audit-log.csv');
+    } catch (err) {
+      toast(err.message);
+    } finally { setExporting(false); }
+  };
+
+  if (!canInternal('audit.read')) {
+    return (
+      <div className="admin-overview-container">
+        <AdminTopBar crumb="Audit log" />
+        <p className="note-line" role="alert" style={{ marginTop: 24 }}>Your role cannot see this.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="admin-overview-container">
       <AdminTopBar crumb="Audit log" />
 
-      {/* Filter controls row */}
-      <div className="admin-filters-bar">
-        <div className="admin-filter-group">
-          <label className="admin-filter-label">Company scope</label>
-          <select
-            className="admin-select"
-            value={companyScope}
-            onChange={(e) => setCompanyScope(e.target.value)}
-          >
-            <option value="all">All companies</option>
-            <option value="comfort">Comfort Home Services</option>
-            <option value="summit">Summit Heating & Air</option>
-            <option value="brightline">Brightline Home Services</option>
-          </select>
-        </div>
-
-        <div className="admin-filter-group">
-          <label className="admin-filter-label">Activity period</label>
-          <select
-            className="admin-select"
-            value={activityPeriod}
-            onChange={(e) => setActivityPeriod(e.target.value)}
-          >
-            <option value="7d">Last 7 days</option>
-            <option value="today">Today</option>
-            <option value="30d">Last 30 days</option>
-            <option value="month">This month</option>
-          </select>
-        </div>
-
-        <button type="button" className="admin-reset-btn" onClick={resetFilters}>
-          Reset filters
-        </button>
-      </div>
-
-      {/* Header section matching screenshot */}
       <div className="admin-header-area">
         <div className="admin-eyebrow">RYTSENSE / INTERNAL CONTROL</div>
         <div className="admin-title-row">
           <h1 className="admin-title">Audit log</h1>
-          <span className="admin-scope-pill">{scopeLabel}</span>
+          <button type="button" className="admin-reset-btn" onClick={exportCsv} disabled={exporting}>
+            {exporting ? 'Exporting…' : 'Export CSV'}
+          </button>
         </div>
-        <p className="admin-subtitle">
-          Review internal access and the reasons for sample support actions.
-        </p>
+        <p className="admin-subtitle">Every internal action, with who did it and why.</p>
       </div>
 
-      {/* Activity history card */}
       <div className="admin-card">
-        <div className="admin-card-head" style={{ marginBottom: 12 }}>
-          <h2 className="admin-card-title">Activity history</h2>
-          <div className="admin-search-wrap">
-            <span className="admin-search-label">Search</span>
-            <input
-              type="text"
-              className="admin-search-input"
-              placeholder="Action, reason, or actor"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
+        {status === 'loading' ? <p className="muted" style={{ padding: '24px 14px' }}>Loading…</p> : null}
+        {status === 'error' ? (
+          <div className="stack" style={{ padding: '24px 14px' }}>
+            <p className="note-line" role="alert">{error?.message}</p>
+            <Button className="btn btn--outline btn--small" onClick={loadFirst}>Retry</Button>
           </div>
-        </div>
+        ) : null}
 
-        <div className="admin-table-wrap">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th className="admin-th" style={{ width: 180 }}>TIME</th>
-                <th className="admin-th" style={{ width: 180 }}>ACTOR</th>
-                <th className="admin-th" style={{ width: 280 }}>ACTION</th>
-                <th className="admin-th" style={{ width: 260 }}>COMPANY</th>
-                <th className="admin-th">REASON</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredLogs.length === 0 ? (
+        {status !== 'loading' && status !== 'error' ? (
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
                 <tr>
-                  <td colSpan={5} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>
-                    No audit records match your filters.
-                  </td>
+                  <th className="admin-th" style={{ width: 180 }}>TIME</th>
+                  <th className="admin-th" style={{ width: 200 }}>ACTOR</th>
+                  <th className="admin-th" style={{ width: 240 }}>ACTION</th>
+                  <th className="admin-th" style={{ width: 220 }}>COMPANY</th>
+                  <th className="admin-th">REASON</th>
                 </tr>
-              ) : (
-                filteredLogs.map((item) => (
-                  <tr key={item.id}>
-                    <td className="admin-td" style={{ color: '#334155' }}>
-                      {item.time}
-                    </td>
-                    <td className="admin-td" style={{ color: '#334155' }}>
-                      {item.actor}
-                    </td>
-                    <td className="admin-td">
-                      <a
-                        href="#inspect"
-                        style={{ color: '#0f172a', fontWeight: 500, textDecoration: 'none' }}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          setSelectedLog(item);
-                        }}
-                      >
-                        {item.action}
-                      </a>
-                    </td>
-                    <td className="admin-td">
-                      <a
-                        href="#company"
-                        className="admin-company-link"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          setSelectedLog(item);
-                        }}
-                      >
-                        {item.company}
-                      </a>
-                    </td>
-                    <td className="admin-td" style={{ color: '#334155' }}>
-                      {item.reason}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {rows.length === 0 ? (
+                  <tr><td colSpan={5} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No audit records yet.</td></tr>
+                ) : (
+                  rows.map((item) => (
+                    <tr key={item.id}>
+                      <td className="admin-td" style={{ color: '#334155' }}>{item.created_at ? new Date(item.created_at).toLocaleString() : ''}</td>
+                      <td className="admin-td" style={{ color: '#334155' }}>{item.actor_name || item.actor_email || ''}</td>
+                      <td className="admin-td">
+                        <a href="#inspect" style={{ color: '#0f172a', fontWeight: 500, textDecoration: 'none' }} onClick={(e) => { e.preventDefault(); setSelectedLog(item); }}>
+                          {item.action || item.event || '—'}
+                        </a>
+                      </td>
+                      <td className="admin-td" style={{ color: '#334155' }}>{item.company_name || ''}</td>
+                      <td className="admin-td" style={{ color: '#334155' }}>{item.reason || ''}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+
+        {status !== 'loading' && status !== 'error' && hasMore ? (
+          <div className="right" style={{ marginTop: 12 }}>
+            <Button className="btn btn--outline btn--small" onClick={loadMore} disabled={status === 'loading-more'}>
+              {status === 'loading-more' ? 'Loading…' : 'Load older'}
+            </Button>
+          </div>
+        ) : null}
       </div>
 
-      {/* Footnote matching screenshot exactly */}
-      <p className="admin-page-footnote">
-        Internal UI prototype · All companies, records, usage, and amounts are fictional. No production data or actions are connected. This page does not enforce internal access permissions.
-      </p>
-
-      {/* Inspect Audit Record Modal */}
-      {selectedLog && (
-        <Dialog
-          title={`Audit Record · ${selectedLog.action}`}
-          onClose={() => setSelectedLog(null)}
-        >
-          <div style={{ padding: '4px 0' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12, borderBottom: '1px solid #f1f5f9', paddingBottom: 10 }}>
-              <div>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Timestamp</span>
-                <div style={{ fontSize: '0.92rem', fontWeight: 600, color: '#0f172a' }}>
-                  {selectedLog.time}
-                </div>
-              </div>
-              <div style={{ textAlign: 'right' }}>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Operator Role</span>
-                <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a' }}>
-                  {selectedLog.actor}
-                </div>
-              </div>
-            </div>
-
-            <div style={{ marginBottom: 12 }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Target Workspace</span>
-              <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#0284c7', marginTop: 2 }}>
-                {selectedLog.company}
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
-              <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Action Justification</span>
-                <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a', marginTop: 2 }}>
-                  {selectedLog.reason}
-                </div>
-              </div>
-              <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Client IP</span>
-                <div style={{ fontSize: '0.88rem', color: '#0f172a', marginTop: 2 }}>
-                  {selectedLog.ipAddress}
-                </div>
-              </div>
-            </div>
-
-            <div style={{ marginBottom: 16 }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Audit Log Detail</span>
-              <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#334155', lineHeight: 1.5 }}>
-                {selectedLog.details}
-              </p>
-            </div>
-
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', borderTop: '1px solid #f1f5f9', paddingTop: 14 }}>
-              <Button className="btn btn--primary btn--small" onClick={() => setSelectedLog(null)}>
-                Close
-              </Button>
-            </div>
+      {selectedLog ? (
+        <Dialog title={`Audit record · ${selectedLog.action || selectedLog.event || ''}`} onClose={() => setSelectedLog(null)}>
+          <div className="stack">
+            {selectedLog.created_at ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Timestamp</span><div style={{ fontWeight: 600, color: '#0f172a' }}>{new Date(selectedLog.created_at).toLocaleString()}</div></div> : null}
+            {(selectedLog.actor_name || selectedLog.actor_email) ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Actor</span><div>{selectedLog.actor_name} {selectedLog.actor_email ? `· ${selectedLog.actor_email}` : ''}</div></div> : null}
+            {selectedLog.company_name ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Company</span><div style={{ color: '#0284c7', fontWeight: 600 }}>{selectedLog.company_name}</div></div> : null}
+            {selectedLog.reason ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Reason</span><div>{selectedLog.reason}</div></div> : null}
+            {selectedLog.ip_address ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>IP address</span><div>{selectedLog.ip_address}</div></div> : null}
+            {selectedLog.detail ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Detail</span><p style={{ margin: '4px 0 0 0' }}>{typeof selectedLog.detail === 'string' ? selectedLog.detail : JSON.stringify(selectedLog.detail)}</p></div> : null}
+            <div className="right"><Button className="btn btn--primary btn--small" onClick={() => setSelectedLog(null)}>Close</Button></div>
           </div>
         </Dialog>
-      )}
+      ) : null}
     </div>
   );
 }
-

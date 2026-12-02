@@ -1,293 +1,207 @@
-// Super-admin (Internal Control) Dispatch & jobs matching reference design exactly
-// (media_1795003889874_76f8e03d.png).
-import { useState, useMemo } from 'react';
-import { Dialog, Button, toast } from '../../components/index.js';
+// Super-admin (Internal Control) Dispatch & jobs - wired to the real /internal/v1/jobs API.
+// View-only: no actions are specified for this screen.
+import { useEffect, useState } from 'react';
+import { Dialog, Button } from '../../components/index.js';
 import AdminTopBar from './adminTopBar.jsx';
+import { internalApi } from '../../lib/internalApi.js';
+import { canInternal } from '../../app/internalSession.js';
 
-const REFERENCE_JOBS = [
-  {
-    id: 'job-1042',
-    code: 'JOB-1042',
-    title: 'HVAC maintenance',
-    company: 'Comfort Home Services',
-    companyScopeKey: 'comfort',
-    technician: 'Mike Rodriguez',
-    serviceWindow: 'Today · 3:30–4:30 PM',
-    status: 'Scheduled',
-    statusCode: 'scheduled',
-    customer: 'Sarah Mitchell',
-    phone: '(512) 555-0142',
-    address: '1802 Pine Street, Austin, TX',
-    notes: 'Seasonal air filter and compressor check. Homeowner confirmed access via front porch lockbox.',
-  },
-  {
-    id: 'job-1041',
-    code: 'JOB-1041',
-    title: 'AC repair',
-    company: 'Comfort Home Services',
-    companyScopeKey: 'comfort',
-    technician: 'Unassigned',
-    serviceWindow: 'Today · 1–3 PM',
-    status: 'Needs assignment',
-    statusCode: 'unassigned',
-    customer: 'Robert Wilson',
-    phone: '(512) 555-0131',
-    address: '709 Willow Drive, Austin, TX',
-    notes: 'Condenser unit making loud buzzing noise and not cooling. High priority customer request.',
-  },
-  {
-    id: 'job-2048',
-    code: 'JOB-2048',
-    title: 'Heating inspection',
-    company: 'Summit Heating & Air',
-    companyScopeKey: 'summit',
-    technician: 'Alex Morgan',
-    serviceWindow: 'Today · 10–11 AM',
-    status: 'In progress',
-    statusCode: 'progress',
-    customer: 'Emily Watson',
-    phone: '(303) 555-0199',
-    address: '4401 Colorado Blvd, Denver, CO',
-    notes: 'Furnace safety inspection and heat exchanger check. Technician currently on site.',
-  },
-  {
-    id: 'job-3061',
-    code: 'JOB-3061',
-    title: 'Electrical inspection',
-    company: 'Brightline Home Services',
-    companyScopeKey: 'brightline',
-    technician: 'Jordan Clark',
-    serviceWindow: '2 days ago · 9–10 AM',
-    status: 'Completed',
-    statusCode: 'completed',
-    customer: 'David Rodriguez',
-    phone: '(602) 555-0188',
-    address: '1206 Oak Street, Phoenix, AZ',
-    notes: 'Main breaker panel diagnostic completed. Replaced 30A fuse and verified circuit grounding.',
-  },
-];
+const PAGE_SIZE = 20;
 
-export default function DispatchJobs() {
-  const [companyScope, setCompanyScope] = useState('all');
-  const [activityPeriod, setActivityPeriod] = useState('7d');
-  const [selectedJob, setSelectedJob] = useState(null);
+// The API's exact job/company shape isn't specified beyond {items, total}; these helpers read
+// whichever of the common shapes (string, {id,name}, {id,label}) a field comes back as, and are
+// used everywhere instead of assuming one fixed field name.
+function displayOf(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' || typeof value === 'number') return String(value);
+  if (typeof value === 'object') return value.name || value.label || value.title || value.id || null;
+  return null;
+}
 
-  const resetFilters = () => {
-    setCompanyScope('all');
-    setActivityPeriod('7d');
-    toast('Filters reset.');
+function prettifyKey(key) {
+  return key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+// Generic key/value dump for a detail object, so nothing the API returns is hidden and nothing
+// that isn't returned is invented. Skips null/undefined and the keys already shown elsewhere.
+function FieldList({ obj, skip = [] }) {
+  const entries = Object.entries(obj || {}).filter(([k, v]) => !skip.includes(k) && v !== null && v !== undefined && v !== '');
+  if (entries.length === 0) return null;
+  return (
+    <div className="stack">
+      {entries.map(([k, v]) => (
+        <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+          <span style={{ fontSize: '0.78rem', color: '#64748b', flexShrink: 0 }}>{prettifyKey(k)}</span>
+          <span style={{ fontSize: '0.85rem', color: '#0f172a', textAlign: 'right' }}>
+            {typeof v === 'object' ? (displayOf(v) ?? JSON.stringify(v)) : String(v)}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function JobDetail({ companyId, jobId, onClose }) {
+  const [state, setState] = useState({ status: 'loading' });
+
+  const load = () => {
+    setState({ status: 'loading' });
+    internalApi(`/jobs/${companyId}/${jobId}`)
+      .then((data) => setState({ status: 'ready', data }))
+      .catch((error) => setState({ status: 'error', error }));
   };
 
-  const filteredJobs = useMemo(() => {
-    if (companyScope === 'all') return REFERENCE_JOBS;
-    return REFERENCE_JOBS.filter((j) => j.companyScopeKey === companyScope);
-  }, [companyScope]);
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [companyId, jobId]);
 
-  const scopeLabel = useMemo(() => {
-    if (companyScope === 'comfort') return 'Comfort Home Services';
-    if (companyScope === 'summit') return 'Summit Heating & Air';
-    if (companyScope === 'brightline') return 'Brightline Home Services';
-    return 'All companies';
-  }, [companyScope]);
+  const job = state.status === 'ready' ? state.data : null;
+
+  return (
+    <Dialog title={job ? `Job · ${displayOf(job.title) || displayOf(job) || jobId}` : 'Job'} onClose={onClose}>
+      {state.status === 'loading' ? <p className="muted">Loading…</p> : null}
+      {state.status === 'error' ? (
+        <div className="stack">
+          <p className="note-line" role="alert">{state.error.message}</p>
+          <div className="right"><Button className="btn btn--outline btn--small" onClick={load}>Retry</Button></div>
+        </div>
+      ) : null}
+      {job ? (
+        <div className="stack">
+          <FieldList obj={job} skip={['id']} />
+          <div className="right" style={{ borderTop: '1px solid #f1f5f9', paddingTop: 14 }}>
+            <Button className="btn btn--outline btn--small" onClick={onClose}>Close</Button>
+          </div>
+        </div>
+      ) : null}
+    </Dialog>
+  );
+}
+
+export default function DispatchJobs() {
+  const canRead = canInternal('jobs.read');
+  const [companies, setCompanies] = useState([]);
+  const [companyScope, setCompanyScope] = useState('all');
+  const [offset, setOffset] = useState(0);
+  const [list, setList] = useState({ status: 'loading' });
+  const [selected, setSelected] = useState(null); // {companyId, jobId}
+
+  useEffect(() => {
+    if (!canRead) return;
+    internalApi('/companies', { params: { limit: 100 } }).then((data) => setCompanies(data.items || [])).catch(() => {});
+  }, [canRead]);
+
+  const load = () => {
+    setList((s) => ({ ...s, status: 'loading' }));
+    internalApi('/jobs', { params: { company: companyScope === 'all' ? undefined : companyScope, limit: PAGE_SIZE, offset } })
+      .then((data) => setList({ status: 'ready', data }))
+      .catch((error) => setList({ status: 'error', error }));
+  };
+
+  useEffect(() => { if (canRead) load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, companyScope, offset]);
+
+  if (!canRead) {
+    return (
+      <div className="admin-overview-container">
+        <AdminTopBar crumb="Dispatch & jobs" />
+        <div className="admin-card" style={{ marginTop: 20 }}>
+          <p className="muted" style={{ padding: '24px 14px' }}>Your role cannot see this.</p>
+        </div>
+      </div>
+    );
+  }
+
+  const items = list.status === 'ready' ? (list.data.items || []) : [];
+  const total = list.status === 'ready' ? (list.data.total ?? items.length) : 0;
 
   return (
     <div className="admin-overview-container">
       <AdminTopBar crumb="Dispatch & jobs" />
 
-      {/* Filter controls row */}
       <div className="admin-filters-bar">
         <div className="admin-filter-group">
           <label className="admin-filter-label">Company scope</label>
-          <select
-            className="admin-select"
-            value={companyScope}
-            onChange={(e) => setCompanyScope(e.target.value)}
-          >
+          <select className="admin-select" value={companyScope} onChange={(e) => { setOffset(0); setCompanyScope(e.target.value); }}>
             <option value="all">All companies</option>
-            <option value="comfort">Comfort Home Services</option>
-            <option value="summit">Summit Heating & Air</option>
-            <option value="brightline">Brightline Home Services</option>
+            {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </div>
-
-        <div className="admin-filter-group">
-          <label className="admin-filter-label">Activity period</label>
-          <select
-            className="admin-select"
-            value={activityPeriod}
-            onChange={(e) => setActivityPeriod(e.target.value)}
-          >
-            <option value="7d">Last 7 days</option>
-            <option value="today">Today</option>
-            <option value="30d">Last 30 days</option>
-            <option value="month">This month</option>
-          </select>
-        </div>
-
-        <button type="button" className="admin-reset-btn" onClick={resetFilters}>
-          Reset filters
-        </button>
+        <button type="button" className="admin-reset-btn" onClick={() => { setCompanyScope('all'); setOffset(0); }}>Reset filters</button>
       </div>
 
-      {/* Header section matching screenshot */}
       <div className="admin-header-area">
         <div className="admin-eyebrow">RYTSENSE / INTERNAL CONTROL</div>
         <div className="admin-title-row">
           <h1 className="admin-title">Dispatch & jobs</h1>
-          <span className="admin-scope-pill">{scopeLabel}</span>
         </div>
-        <p className="admin-subtitle">
-          Inspect assignments, service windows, and operational exceptions.
-        </p>
+        <p className="admin-subtitle">Inspect assignments, service windows, and operational exceptions.</p>
       </div>
 
-      {/* Dispatch jobs table card */}
       <div className="admin-card">
-        <div className="admin-table-wrap">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th className="admin-th" style={{ width: 220 }}>JOB</th>
-                <th className="admin-th" style={{ width: 240 }}>COMPANY</th>
-                <th className="admin-th" style={{ width: 180 }}>TECHNICIAN</th>
-                <th className="admin-th" style={{ width: 200 }}>SERVICE WINDOW</th>
-                <th className="admin-th" style={{ width: 170 }}>STATUS</th>
-                <th className="admin-th" style={{ width: 100 }}></th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredJobs.length === 0 ? (
+        {list.status === 'loading' ? <p className="muted" style={{ padding: '24px 14px' }}>Loading…</p> : null}
+        {list.status === 'error' ? (
+          <div className="stack" style={{ padding: '24px 14px' }}>
+            <p className="note-line" role="alert">{list.error.message}</p>
+            <Button className="btn btn--outline btn--small" onClick={load}>Retry</Button>
+          </div>
+        ) : null}
+
+        {list.status === 'ready' ? (
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
                 <tr>
-                  <td colSpan={6} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>
-                    No jobs match your selected company scope.
-                  </td>
+                  <th className="admin-th" style={{ width: 220 }}>JOB</th>
+                  <th className="admin-th" style={{ width: 240 }}>COMPANY</th>
+                  <th className="admin-th" style={{ width: 180 }}>TECHNICIAN</th>
+                  <th className="admin-th" style={{ width: 170 }}>STATUS</th>
+                  <th className="admin-th" style={{ width: 100 }}></th>
                 </tr>
-              ) : (
-                filteredJobs.map((job) => (
-                  <tr key={job.id}>
-                    <td className="admin-td">
-                      <div style={{ color: '#0f172a', fontWeight: 500, fontSize: '0.85rem' }}>
-                        {job.code}
-                      </div>
-                      <div style={{ color: '#64748b', fontSize: '0.78rem', marginTop: 2 }}>
-                        {job.title}
-                      </div>
-                    </td>
-                    <td className="admin-td">
-                      <a
-                        href="#company"
-                        className="admin-company-link"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          setSelectedJob(job);
-                        }}
-                      >
-                        {job.company}
-                      </a>
-                    </td>
-                    <td className="admin-td" style={{ color: job.technician === 'Unassigned' ? '#64748b' : '#334155' }}>
-                      {job.technician}
-                    </td>
-                    <td className="admin-td" style={{ color: '#334155' }}>
-                      {job.serviceWindow}
-                    </td>
-                    <td className="admin-td">
-                      <span className={`admin-badge admin-badge--${job.statusCode}`}>
-                        {job.status}
-                      </span>
-                    </td>
-                    <td className="admin-td" style={{ textAlign: 'right' }}>
-                      <button
-                        type="button"
-                        className="admin-action-btn"
-                        onClick={() => setSelectedJob(job)}
-                      >
-                        View job
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {items.length === 0 ? (
+                  <tr><td colSpan={5} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No jobs match your selected company scope.</td></tr>
+                ) : (
+                  items.map((job) => (
+                    job.error ? (
+                      <tr key={job.id}>
+                        <td className="admin-td">{job.name || job.id}</td>
+                        <td className="admin-td" colSpan={4} style={{ color: '#b91c1c' }}>{job.error}</td>
+                      </tr>
+                    ) : (
+                      <tr key={job.id}>
+                        <td className="admin-td">
+                          <div style={{ color: '#0f172a', fontWeight: 500, fontSize: '0.85rem' }}>{displayOf(job.title) || displayOf(job) || job.id}</div>
+                        </td>
+                        <td className="admin-td">
+                          {displayOf(job.company) ? (
+                            <a href="#inspect" className="admin-company-link" onClick={(e) => { e.preventDefault(); setSelected({ companyId: job.company?.id || job.company, jobId: job.id }); }}>
+                              {displayOf(job.company)}
+                            </a>
+                          ) : null}
+                        </td>
+                        <td className="admin-td" style={{ color: '#334155' }}>{displayOf(job.technician)}</td>
+                        <td className="admin-td">{job.status ? <span className="admin-badge">{job.status}</span> : null}</td>
+                        <td className="admin-td" style={{ textAlign: 'right' }}>
+                          <button type="button" className="admin-action-btn" onClick={() => setSelected({ companyId: job.company?.id || job.company, jobId: job.id })}>View job</button>
+                        </td>
+                      </tr>
+                    )
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+
+        {list.status === 'ready' && total > PAGE_SIZE ? (
+          <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+            <span className="muted small">{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</span>
+            <button type="button" className="admin-action-btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Prev</button>
+            <button type="button" className="admin-action-btn" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</button>
+          </div>
+        ) : null}
       </div>
 
-      {/* Footnote matching screenshot exactly */}
-      <p className="admin-page-footnote">
-        Internal UI prototype · All companies, records, usage, and amounts are fictional. No production data or actions are connected. This page does not enforce internal access permissions.
-      </p>
-
-      {/* Job Details Modal */}
-      {selectedJob && (
-        <Dialog
-          title={`Job Details · ${selectedJob.code}`}
-          onClose={() => setSelectedJob(null)}
-        >
-          <div style={{ padding: '4px 0' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12, borderBottom: '1px solid #f1f5f9', paddingBottom: 10 }}>
-              <div>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Service Type</span>
-                <div style={{ fontSize: '0.95rem', fontWeight: 600, color: '#0f172a' }}>
-                  {selectedJob.title}
-                </div>
-              </div>
-              <div style={{ textAlign: 'right' }}>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Current Status</span>
-                <div>
-                  <span className={`admin-badge admin-badge--${selectedJob.statusCode}`} style={{ marginTop: 2 }}>
-                    {selectedJob.status}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div style={{ marginBottom: 12 }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Assigned Company</span>
-              <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#0284c7', marginTop: 2 }}>
-                {selectedJob.company}
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
-              <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Assigned Technician</span>
-                <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a', marginTop: 2 }}>
-                  {selectedJob.technician}
-                </div>
-              </div>
-              <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Service Window</span>
-                <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a', marginTop: 2 }}>
-                  {selectedJob.serviceWindow}
-                </div>
-              </div>
-            </div>
-
-            <div style={{ marginBottom: 12 }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Customer & Location</span>
-              <div style={{ fontSize: '0.88rem', color: '#0f172a', fontWeight: 500, marginTop: 2 }}>
-                {selectedJob.customer} · {selectedJob.phone}
-              </div>
-              <div style={{ fontSize: '0.82rem', color: '#64748b' }}>{selectedJob.address}</div>
-            </div>
-
-            <div style={{ marginBottom: 16 }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Dispatch Notes</span>
-              <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#334155', lineHeight: 1.5 }}>
-                {selectedJob.notes}
-              </p>
-            </div>
-
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', borderTop: '1px solid #f1f5f9', paddingTop: 14 }}>
-              <Button className="btn btn--outline btn--small" onClick={() => setSelectedJob(null)}>
-                Dismiss
-              </Button>
-            </div>
-          </div>
-        </Dialog>
-      )}
+      {selected ? <JobDetail companyId={selected.companyId} jobId={selected.jobId} onClose={() => setSelected(null)} /> : null}
     </div>
   );
 }
-

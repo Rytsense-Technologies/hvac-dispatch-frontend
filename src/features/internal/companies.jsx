@@ -35,7 +35,7 @@ function CreateCompanyDialog({ onClose, onCreated }) {
   if (result) {
     const email = result.admin?.email || adminEmail;
     return (
-      <Dialog title="Company created" onClose={onClose}>
+      <Dialog title={result.email_sent ? 'Company created' : 'Link ready'} onClose={onClose}>
         <div className="stack">
           <p>
             {result.email_sent
@@ -151,7 +151,7 @@ function AddAdminDialog({ companyId, onClose, onDone }) {
 
   if (result) {
     return (
-      <Dialog title="Admin added" onClose={() => { onClose(); onDone(); }}>
+      <Dialog title={result.email_sent ? 'Admin added' : 'Link ready'} onClose={() => { onClose(); onDone(); }}>
         <LinkResult email={result.user?.email || email} link={result.email_sent ? null : result.link} onDone={() => { onClose(); onDone(); }} />
       </Dialog>
     );
@@ -233,6 +233,7 @@ function PeopleTab({ company, companyId, canManage, onChanged }) {
     if (out && out.email_sent === false) {
       setDialog({ kind: 'link', email: out.user?.email, link: out.link });
     } else {
+      if (out && out.email_sent) toast('Sent.');
       afterAction();
     }
   };
@@ -254,7 +255,6 @@ function PeopleTab({ company, companyId, canManage, onChanged }) {
                 <th className="admin-th">ROLE</th>
                 <th className="admin-th">STATUS</th>
                 <th className="admin-th">LAST SIGN-IN</th>
-                {canManage ? <th className="admin-th"></th> : null}
               </tr>
             </thead>
             <tbody>
@@ -263,13 +263,8 @@ function PeopleTab({ company, companyId, canManage, onChanged }) {
                   <td className="admin-td">
                     <div style={{ fontWeight: 500, color: '#0f172a' }}>{p.name}</div>
                     <div style={{ fontSize: '0.78rem', color: '#64748b' }}>{p.email}</div>
-                  </td>
-                  <td className="admin-td" style={{ color: '#334155', textTransform: 'capitalize' }}>{p.role}</td>
-                  <td className="admin-td">{statusBadge(p.status, p.locked)}</td>
-                  <td className="admin-td" style={{ color: '#334155' }}>{p.last_login_at ? new Date(p.last_login_at).toLocaleString() : 'Never'}</td>
-                  {canManage ? (
-                    <td className="admin-td" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <div className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
+                    {canManage ? (
+                      <div className="row wrap" style={{ gap: 6, marginTop: 6 }}>
                         {p.status === 'invited' ? (
                           <button type="button" className="admin-action-btn" onClick={() => setDialog({ kind: 'resend', person: p })}>Resend</button>
                         ) : null}
@@ -281,8 +276,11 @@ function PeopleTab({ company, companyId, canManage, onChanged }) {
                           {p.status === 'disabled' ? 'Switch on' : 'Switch off'}
                         </button>
                       </div>
-                    </td>
-                  ) : null}
+                    ) : null}
+                  </td>
+                  <td className="admin-td" style={{ color: '#334155', textTransform: 'capitalize' }}>{p.role}</td>
+                  <td className="admin-td">{statusBadge(p.status, p.locked)}</td>
+                  <td className="admin-td" style={{ color: '#334155' }}>{p.last_login_at ? new Date(p.last_login_at).toLocaleString() : 'Never'}</td>
                 </tr>
               ))}
             </tbody>
@@ -339,7 +337,7 @@ function PeopleTab({ company, companyId, canManage, onChanged }) {
       ) : null}
 
       {dialog?.kind === 'link' ? (
-        <Dialog title="Sent" onClose={afterAction}>
+        <Dialog title="Link ready" onClose={afterAction}>
           <LinkResult email={dialog.email} link={dialog.link} onDone={afterAction} />
         </Dialog>
       ) : null}
@@ -347,11 +345,207 @@ function PeopleTab({ company, companyId, canManage, onChanged }) {
   );
 }
 
+function EditCompanyDialog({ company, onClose, onDone }) {
+  const [name, setName] = useState(company.name || '');
+  const [phone, setPhone] = useState(company.office?.phone || '');
+  const [email, setEmail] = useState(company.office?.email || '');
+  const [address, setAddress] = useState(company.office?.address || '');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError('');
+    const body = { reason: reason.trim() };
+    if (name.trim() !== (company.name || '')) body.name = name.trim();
+    if (phone.trim() !== (company.office?.phone || '')) body.office_phone = phone.trim();
+    if (email.trim() !== (company.office?.email || '')) body.office_email = email.trim();
+    if (address.trim() !== (company.office?.address || '')) body.office_address = address.trim();
+    if (!('name' in body) && !('office_phone' in body) && !('office_email' in body) && !('office_address' in body)) {
+      setError('Nothing to change.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await internalApi(`/companies/${company.id}`, { method: 'PATCH', body });
+      onClose(); onDone();
+    } catch (err) {
+      setError(err.message);
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog title="Edit company details" onClose={onClose}>
+      <form onSubmit={submit} className="stack">
+        <div className="field"><label htmlFor="ecName">Company name</label><input id="ecName" type="text" required minLength={2} maxLength={120} value={name} onChange={(e) => setName(e.target.value)} /></div>
+        <div className="field"><label htmlFor="ecPhone">Office phone</label><input id="ecPhone" type="text" value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
+        <div className="field"><label htmlFor="ecEmail">Office email</label><input id="ecEmail" type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+        <div className="field"><label htmlFor="ecAddress">Office address</label><input id="ecAddress" type="text" value={address} onChange={(e) => setAddress(e.target.value)} /></div>
+        <div className="field">
+          <label htmlFor="ecReason">Reason (kept in the audit trail)</label>
+          <textarea id="ecReason" rows={2} required minLength={3} maxLength={600} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </div>
+        {error ? <p className="note-line" role="alert">{error}</p> : null}
+        <div className="right"><Button className="btn btn--primary btn--small" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</Button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+function SuspendDialog({ company, onClose, onDone }) {
+  return (
+    <Dialog title={`Suspend ${company.name}`} onClose={onClose}>
+      <p className="muted">Its people can no longer sign in.</p>
+      <ReasonForm
+        confirmLabel="Suspend"
+        danger
+        onClose={onClose}
+        onSubmit={async (reason) => {
+          await internalApi(`/companies/${company.id}/suspend`, { method: 'POST', body: { reason } });
+          onClose(); onDone();
+        }}
+      />
+    </Dialog>
+  );
+}
+
+function ReactivateDialog({ company, onClose, onDone }) {
+  return (
+    <Dialog title={`Reactivate ${company.name}`} onClose={onClose}>
+      <ReasonForm
+        confirmLabel="Reactivate"
+        onClose={onClose}
+        onSubmit={async (reason) => {
+          await internalApi(`/companies/${company.id}/reactivate`, { method: 'POST', body: { reason } });
+          onClose(); onDone();
+        }}
+      />
+    </Dialog>
+  );
+}
+
+function ChangePlanDialog({ company, onClose, onDone }) {
+  const [plan, setPlan] = useState(company.plan?.code || company.plan?.plan || 'free');
+  const [state, setState] = useState(company.plan?.state || 'active');
+  const [startedAt, setStartedAt] = useState('');
+  const [trialEndsAt, setTrialEndsAt] = useState('');
+  const [note, setNote] = useState('');
+  const [calls, setCalls] = useState('');
+  const [monthlyMinor, setMonthlyMinor] = useState('');
+  const [extraCallMinor, setExtraCallMinor] = useState('');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const stateOptions = plan === 'free' ? ['trial', 'active', 'past_due', 'cancelled'] : ['active', 'past_due', 'cancelled'];
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const body = { plan, state, reason: reason.trim() };
+      if (startedAt) body.started_at = startedAt;
+      if (trialEndsAt) body.trial_ends_at = trialEndsAt;
+      if (note.trim()) body.note = note.trim();
+      if (plan === 'enterprise') {
+        if (calls !== '') body.calls = Number(calls);
+        if (monthlyMinor !== '') body.monthly_minor = Number(monthlyMinor);
+        if (extraCallMinor !== '') body.extra_call_minor = Number(extraCallMinor);
+      }
+      await internalApi(`/companies/${company.id}/plan`, { method: 'PUT', body });
+      onClose(); onDone();
+    } catch (err) {
+      setError(err.message);
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog title={`Change plan · ${company.name}`} onClose={onClose}>
+      <form onSubmit={submit} className="stack">
+        <div className="field">
+          <label htmlFor="cpPlan">Plan</label>
+          <select id="cpPlan" className="admin-select" value={plan} onChange={(e) => { setPlan(e.target.value); setState(e.target.value === 'free' ? 'trial' : 'active'); }}>
+            <option value="free">Free</option>
+            <option value="starter">Starter</option>
+            <option value="pro">Pro</option>
+            <option value="enterprise">Enterprise</option>
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="cpState">State</label>
+          <select id="cpState" className="admin-select" value={state} onChange={(e) => setState(e.target.value)}>
+            {stateOptions.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </div>
+        <div className="field"><label htmlFor="cpStarted">Started at (optional)</label><input id="cpStarted" type="date" value={startedAt} onChange={(e) => setStartedAt(e.target.value)} /></div>
+        <div className="field"><label htmlFor="cpTrial">Trial ends at (optional)</label><input id="cpTrial" type="date" value={trialEndsAt} onChange={(e) => setTrialEndsAt(e.target.value)} /></div>
+        <div className="field"><label htmlFor="cpNote">Note (optional)</label><input id="cpNote" type="text" value={note} onChange={(e) => setNote(e.target.value)} /></div>
+        {plan === 'enterprise' ? (
+          <div className="stack" style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+            <strong style={{ fontSize: '0.85rem' }}>Enterprise limits</strong>
+            <div className="field"><label htmlFor="cpCalls">Calls</label><input id="cpCalls" type="number" min="0" value={calls} onChange={(e) => setCalls(e.target.value)} /></div>
+            <div className="field"><label htmlFor="cpMinutes">Monthly minutes (minor)</label><input id="cpMinutes" type="number" min="0" value={monthlyMinor} onChange={(e) => setMonthlyMinor(e.target.value)} /></div>
+            <div className="field"><label htmlFor="cpExtra">Extra call (minor)</label><input id="cpExtra" type="number" min="0" value={extraCallMinor} onChange={(e) => setExtraCallMinor(e.target.value)} /></div>
+          </div>
+        ) : null}
+        <div className="field">
+          <label htmlFor="cpReason">Reason (kept in the audit trail)</label>
+          <textarea id="cpReason" rows={2} required minLength={3} maxLength={600} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </div>
+        {error ? <p className="note-line" role="alert">{error}</p> : null}
+        <div className="right"><Button className="btn btn--primary btn--small" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Change plan'}</Button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+function SeatLimitDialog({ company, onClose, onDone }) {
+  const [seats, setSeats] = useState(company.members?.limit ?? '');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      await internalApi(`/companies/${company.id}/seats`, { method: 'PUT', body: { seats: seats === '' ? null : Number(seats), reason: reason.trim() } });
+      onClose(); onDone();
+    } catch (err) {
+      setError(err.message);
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog title={`Seat limit · ${company.name}`} onClose={onClose}>
+      <form onSubmit={submit} className="stack">
+        <div className="field">
+          <label htmlFor="slSeats">Seats</label>
+          <input id="slSeats" type="number" min="0" placeholder="No limit of its own" value={seats} onChange={(e) => setSeats(e.target.value)} />
+        </div>
+        <p className="muted small" style={{ margin: 0 }}>Leave empty to remove the company's own limit, so its plan's limit applies.</p>
+        <div className="field">
+          <label htmlFor="slReason">Reason (kept in the audit trail)</label>
+          <textarea id="slReason" rows={2} required minLength={3} maxLength={600} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </div>
+        {error ? <p className="note-line" role="alert">{error}</p> : null}
+        <div className="right"><Button className="btn btn--primary btn--small" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save seat limit'}</Button></div>
+      </form>
+    </Dialog>
+  );
+}
+
 function CompanyDetail({ companyId, onClose }) {
   const [state, setState] = useState({ status: 'loading' });
   const [tab, setTab] = useState('summary');
+  const [action, setAction] = useState(null); // 'edit' | 'suspend' | 'reactivate' | 'plan' | 'seats' | null
   const canSeePeople = canInternal('users.read');
   const canManagePeople = canInternal('users.manage');
+  const canManageCompany = canInternal('companies.manage');
+  const canManageBilling = canInternal('billing.manage');
 
   const load = () => {
     setState({ status: 'loading' });
@@ -425,6 +619,21 @@ function CompanyDetail({ companyId, onClose }) {
                   <div style={{ fontSize: '0.85rem', color: '#b91c1c' }}>{c.suspension.reason}</div>
                 </div>
               ) : null}
+
+              {canManageCompany || canManageBilling ? (
+                <div className="row wrap" style={{ gap: 8, borderTop: '1px solid #f1f5f9', paddingTop: 12 }}>
+                  {canManageCompany ? <button type="button" className="admin-action-btn" onClick={() => setAction('edit')}>Edit details</button> : null}
+                  {canManageCompany && c.status === 'suspended' ? (
+                    <button type="button" className="admin-action-btn" onClick={() => setAction('reactivate')}>Reactivate</button>
+                  ) : null}
+                  {canManageCompany && c.status !== 'suspended' ? (
+                    <button type="button" className="admin-action-btn" onClick={() => setAction('suspend')}>Suspend</button>
+                  ) : null}
+                  {canManageBilling ? <button type="button" className="admin-action-btn" onClick={() => setAction('plan')}>Change plan</button> : null}
+                  {canManageCompany ? <button type="button" className="admin-action-btn" onClick={() => setAction('seats')}>Seat limit</button> : null}
+                </div>
+              ) : null}
+
               <div className="right"><Button className="btn btn--outline btn--small" onClick={onClose}>Close</Button></div>
             </div>
           ) : null}
@@ -434,11 +643,87 @@ function CompanyDetail({ companyId, onClose }) {
           ) : null}
         </div>
       ) : null}
+
+      {c && action === 'edit' ? <EditCompanyDialog company={c} onClose={() => setAction(null)} onDone={load} /> : null}
+      {c && action === 'suspend' ? <SuspendDialog company={c} onClose={() => setAction(null)} onDone={load} /> : null}
+      {c && action === 'reactivate' ? <ReactivateDialog company={c} onClose={() => setAction(null)} onDone={load} /> : null}
+      {c && action === 'plan' ? <ChangePlanDialog company={c} onClose={() => setAction(null)} onDone={load} /> : null}
+      {c && action === 'seats' ? <SeatLimitDialog company={c} onClose={() => setAction(null)} onDone={load} /> : null}
     </Dialog>
   );
 }
 
+function SignupsList() {
+  const [days, setDays] = useState(14);
+  const [list, setList] = useState({ status: 'loading' });
+
+  const load = () => {
+    setList({ status: 'loading' });
+    internalApi('/signups', { params: { days } })
+      .then((data) => setList({ status: 'ready', data }))
+      .catch((error) => setList({ status: 'error', error }));
+  };
+
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [days]);
+
+  const items = list.status === 'ready' ? (list.data.items || list.data.signups || []) : [];
+
+  return (
+    <div className="admin-card">
+      <div className="admin-card-head" style={{ marginBottom: 12 }}>
+        <h2 className="admin-card-title">Sign-ups</h2>
+        <div className="admin-filter-group">
+          <label className="admin-filter-label">Period</label>
+          <select className="admin-select" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            <option value={7}>Last 7 days</option>
+            <option value={14}>Last 14 days</option>
+            <option value={30}>Last 30 days</option>
+          </select>
+        </div>
+      </div>
+
+      {list.status === 'loading' ? <p className="muted" style={{ padding: '24px 14px' }}>Loading…</p> : null}
+      {list.status === 'error' ? (
+        <div className="stack" style={{ padding: '24px 14px' }}>
+          <p className="note-line" role="alert">{list.error.message}</p>
+          <Button className="btn btn--outline btn--small" onClick={load}>Retry</Button>
+        </div>
+      ) : null}
+
+      {list.status === 'ready' ? (
+        items.length === 0 ? (
+          <p className="muted" style={{ padding: '24px 14px' }}>No sign-ups in this period.</p>
+        ) : (
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th className="admin-th">COMPANY</th>
+                  <th className="admin-th">ADMIN</th>
+                  <th className="admin-th">SIGNED UP</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((s) => (
+                  <tr key={s.id}>
+                    <td className="admin-td">
+                      {s.error ? <span style={{ color: '#b91c1c' }}>{s.name || s.id} · {s.error}</span> : <span style={{ fontWeight: 500, color: '#0f172a' }}>{s.company_name || s.name}</span>}
+                    </td>
+                    <td className="admin-td" style={{ color: '#334155' }}>{s.admin_name ? `${s.admin_name}${s.admin_email ? ` · ${s.admin_email}` : ''}` : (s.admin_email || '')}</td>
+                    <td className="admin-td" style={{ color: '#334155' }}>{s.created_at ? new Date(s.created_at).toLocaleString() : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : null}
+    </div>
+  );
+}
+
 export default function Companies() {
+  const [tab, setTab] = useState('companies');
   const [q, setQ] = useState('');
   const [plan, setPlan] = useState('all');
   const [status, setStatus] = useState('all');
@@ -446,6 +731,15 @@ export default function Companies() {
   const [list, setList] = useState({ status: 'loading' });
   const [inspectId, setInspectId] = useState(null);
   const [creating, setCreating] = useState(false);
+
+  if (!canInternal('companies.read')) {
+    return (
+      <div className="admin-overview-container">
+        <AdminTopBar crumb="Companies" />
+        <p className="muted" style={{ padding: 24 }}>Your role cannot see this.</p>
+      </div>
+    );
+  }
 
   const load = () => {
     setList((s) => ({ ...s, status: 'loading' }));
@@ -496,15 +790,25 @@ export default function Companies() {
           <h1 className="admin-title">Companies</h1>
         </div>
         <p className="admin-subtitle">Inspect account health, product usage, and customer configuration.</p>
-        {canInternal('companies.manage') ? (
-          <button type="button" className="admin-reset-btn" style={{ marginTop: 10 }} onClick={() => setCreating(true)}>
-            + Create company
-          </button>
-        ) : null}
+        <div className="row" style={{ gap: 8, marginTop: 10 }}>
+          {canInternal('companies.manage') ? (
+            <button type="button" className="admin-reset-btn" onClick={() => setCreating(true)}>
+              + Create company
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {creating ? <CreateCompanyDialog onClose={() => setCreating(false)} onCreated={load} /> : null}
 
+      <div className="row" style={{ gap: 8, marginBottom: 14 }}>
+        <button type="button" className={`admin-action-btn ${tab === 'companies' ? 'admin-nav-item--on' : ''}`} onClick={() => setTab('companies')}>Companies</button>
+        <button type="button" className={`admin-action-btn ${tab === 'signups' ? 'admin-nav-item--on' : ''}`} onClick={() => setTab('signups')}>Sign-ups</button>
+      </div>
+
+      {tab === 'signups' ? <SignupsList /> : null}
+
+      {tab === 'companies' ? (
       <div className="admin-card">
         <div className="admin-card-head" style={{ marginBottom: 12 }}>
           <h2 className="admin-card-title">Customer workspaces</h2>
@@ -582,6 +886,7 @@ export default function Companies() {
           </div>
         ) : null}
       </div>
+      ) : null}
 
       {inspectId ? <CompanyDetail companyId={inspectId} onClose={() => setInspectId(null)} /> : null}
     </div>

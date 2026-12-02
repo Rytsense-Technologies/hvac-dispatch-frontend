@@ -1,306 +1,500 @@
-// Super-admin (Internal Control) Billing matching reference design exactly
-// (media_1795004311192_ea4c8830.png).
-import { useState, useMemo } from 'react';
+// Super-admin (Internal Control) Billing - wired to the real /internal/v1/billing API.
+// NOTE: the mark-paid/void/collect action paths are not spelled out in the backend doc (only the
+// GET paths are) - they are inferred from this doc's own POST /companies/{id}/suspend-style idiom
+// as POST /billing/invoices/{company}/{id}/mark-paid|void|collect. Confirm against the real
+// backend before release.
+import { useEffect, useState } from 'react';
 import { Dialog, Button, toast } from '../../components/index.js';
 import AdminTopBar from './adminTopBar.jsx';
+import { internalApi, internalDownload } from '../../lib/internalApi.js';
+import { canInternal } from '../../app/internalSession.js';
 
-const REFERENCE_ACCOUNTS = [
-  {
-    id: 'bil-1',
-    company: 'Comfort Home Services',
-    companyScopeKey: 'comfort',
-    plan: 'Professional',
-    renewal: 'In 12 days',
-    invoice: 'INV-2101',
-    amount: '$299',
-    status: 'Paid',
-    statusCode: 'paid',
-    seats: '8 of 12 seats used',
-    paymentMethod: 'Visa ending in 4242',
-    lastPaymentDate: 'Nov 6, 2026',
-  },
-  {
-    id: 'bil-2',
-    company: 'Summit Heating & Air',
-    companyScopeKey: 'summit',
-    plan: 'Starter',
-    renewal: 'Trial ends in 5 days',
-    invoice: 'INV-2102',
-    amount: '$0',
-    status: 'Trial',
-    statusCode: 'trial',
-    seats: '4 of 5 seats used',
-    paymentMethod: 'No payment method',
-    lastPaymentDate: 'None (Free Trial)',
-  },
-  {
-    id: 'bil-3',
-    company: 'Brightline Home Services',
-    companyScopeKey: 'brightline',
-    plan: 'Enterprise',
-    renewal: 'In 20 days',
-    invoice: 'INV-2103',
-    amount: '$149',
-    status: 'Past due',
-    statusCode: 'past_due',
-    seats: '18 of 30 seats used',
-    paymentMethod: 'Mastercard ending in 8812 (Card expired)',
-    lastPaymentDate: 'Oct 15, 2026',
-  },
-];
+const PAGE_SIZE = 20;
 
-export default function InternalBilling() {
-  const [companyScope, setCompanyScope] = useState('all');
-  const [activityPeriod, setActivityPeriod] = useState('7d');
-  const [selectedAccount, setSelectedAccount] = useState(null);
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 
-  const resetFilters = () => {
-    setCompanyScope('all');
-    setActivityPeriod('7d');
-    toast('Filters reset.');
+function CompanyFilter({ value, onChange }) {
+  const [companies, setCompanies] = useState([]);
+  useEffect(() => {
+    internalApi('/companies', { params: { limit: 100 } })
+      .then((data) => setCompanies(data.items || []))
+      .catch(() => setCompanies([]));
+  }, []);
+  return (
+    <select className="admin-select" value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">All companies</option>
+      {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+    </select>
+  );
+}
+
+function moneyLabel(amount_minor, currency) {
+  if (amount_minor === undefined || amount_minor === null) return null;
+  const amount = (amount_minor / 100).toFixed(2);
+  return `${currency ? currency.toUpperCase() + ' ' : '$'}${amount}`;
+}
+
+// Reason + optional note/bank reference + type-the-company-name confirmation, used for every
+// money-moving invoice action. The submit button only enables once the typed name matches exactly.
+function MoneyActionDialog({ invoice, kind, onClose, onDone }) {
+  const titles = { 'mark-paid': 'Mark paid', void: 'Void invoice', collect: 'Collect payment' };
+  const [reason, setReason] = useState('');
+  const [note, setNote] = useState('');
+  const [bankRef, setBankRef] = useState('');
+  const [confirmName, setConfirmName] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const companyName = invoice.company_name || invoice.company?.name || '';
+  const nameMatches = companyName !== '' && confirmName.trim() === companyName;
+  const canSubmit = nameMatches && reason.trim().length >= 3 && !busy;
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!canSubmit) return;
+    setError('');
+    setBusy(true);
+    try {
+      const body = { reason: reason.trim(), confirm: true };
+      if (note.trim()) body.note = note.trim();
+      if (bankRef.trim()) body.bank_reference = bankRef.trim();
+      await internalApi(`/billing/invoices/${invoice.company_id}/${invoice.id}/${kind}`, { method: 'POST', body });
+      onClose();
+      onDone();
+    } catch (err) {
+      setError(err.message);
+    } finally { setBusy(false); }
   };
 
-  const filteredAccounts = useMemo(() => {
-    if (companyScope === 'all') return REFERENCE_ACCOUNTS;
-    return REFERENCE_ACCOUNTS.filter((a) => a.companyScopeKey === companyScope);
-  }, [companyScope]);
+  return (
+    <Dialog title={`${titles[kind]} · ${invoice.number || invoice.id}`} onClose={onClose}>
+      <form onSubmit={submit} className="stack">
+        {kind === 'collect' ? <p className="note-line" role="alert">This charges the customer's card with real money.</p> : null}
+        <div className="field">
+          <label htmlFor="moneyReason">Reason (kept in the audit trail)</label>
+          <textarea id="moneyReason" rows={2} required minLength={3} maxLength={600} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </div>
+        <div className="field"><label htmlFor="moneyNote">Note (optional)</label><input id="moneyNote" type="text" value={note} onChange={(e) => setNote(e.target.value)} /></div>
+        <div className="field"><label htmlFor="moneyBankRef">Bank reference (optional)</label><input id="moneyBankRef" type="text" value={bankRef} onChange={(e) => setBankRef(e.target.value)} /></div>
+        <div className="field">
+          <label htmlFor="moneyConfirmName">Type the company's name ({companyName || 'unknown'}) to confirm</label>
+          <input id="moneyConfirmName" type="text" value={confirmName} onChange={(e) => setConfirmName(e.target.value)} />
+        </div>
+        {error ? <p className="note-line" role="alert">{error}</p> : null}
+        <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+          <Button className="btn btn--outline btn--small" type="button" onClick={onClose}>Cancel</Button>
+          <Button className={`btn btn--small ${kind === 'void' || kind === 'collect' ? 'btn--danger' : 'btn--primary'}`} type="submit" disabled={!canSubmit}>
+            {busy ? 'Sending…' : titles[kind]}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
 
-  const scopeLabel = useMemo(() => {
-    if (companyScope === 'comfort') return 'Comfort Home Services';
-    if (companyScope === 'summit') return 'Summit Heating & Air';
-    if (companyScope === 'brightline') return 'Brightline Home Services';
-    return 'All companies';
-  }, [companyScope]);
+function AnswerRequestDialog({ request, onClose, onDone }) {
+  const [status, setStatus] = useState('contacted');
+  const [note, setNote] = useState('');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const body = { status, reason: reason.trim() };
+      if (note.trim()) body.note = note.trim();
+      await internalApi(`/billing/requests/${request.company_id}/${request.id}`, { method: 'PATCH', body });
+      onClose();
+      onDone();
+    } catch (err) {
+      setError(err.message);
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog title={`Answer request · ${request.company_name || request.company_id}`} onClose={onClose}>
+      <form onSubmit={submit} className="stack">
+        <div className="field">
+          <label htmlFor="reqStatus">Status</label>
+          <select id="reqStatus" className="admin-select" value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="contacted">Contacted</option>
+            <option value="closed">Closed</option>
+          </select>
+        </div>
+        <div className="field"><label htmlFor="reqNote">Note (optional)</label><textarea id="reqNote" rows={2} value={note} onChange={(e) => setNote(e.target.value)} /></div>
+        <div className="field">
+          <label htmlFor="reqReason">Reason (kept in the audit trail)</label>
+          <textarea id="reqReason" rows={2} required minLength={3} maxLength={600} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </div>
+        {error ? <p className="note-line" role="alert">{error}</p> : null}
+        <div className="right"><Button className="btn btn--primary btn--small" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save answer'}</Button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+function InvoiceDetail({ companyId, invoiceId, canManage, onClose, onChanged }) {
+  const [state, setState] = useState({ status: 'loading' });
+  const [action, setAction] = useState(null); // 'mark-paid' | 'void' | 'collect' | null
+
+  const load = () => {
+    setState({ status: 'loading' });
+    internalApi(`/billing/invoices/${companyId}/${invoiceId}`)
+      .then((data) => setState({ status: 'ready', data }))
+      .catch((error) => setState({ status: 'error', error }));
+  };
+
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [companyId, invoiceId]);
+
+  const inv = state.status === 'ready' ? state.data : null;
+  const afterAction = () => { onChanged(); load(); };
+
+  const downloadPdf = async () => {
+    try {
+      const blob = await internalDownload(`/billing/invoices/${companyId}/${invoiceId}/pdf`);
+      downloadBlob(blob, `${inv?.number || invoiceId}.pdf`);
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+
+  return (
+    <Dialog title={inv ? `Invoice · ${inv.number || inv.id}` : 'Invoice'} onClose={onClose}>
+      {state.status === 'loading' ? <p className="muted">Loading…</p> : null}
+      {state.status === 'error' ? (
+        <div className="stack">
+          <p className="note-line" role="alert">{state.error.message}</p>
+          <div className="right"><Button className="btn btn--outline btn--small" onClick={load}>Retry</Button></div>
+        </div>
+      ) : null}
+      {inv ? (
+        <div className="stack">
+          {inv.company_name ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Company</span><div style={{ fontWeight: 600, color: '#0f172a' }}>{inv.company_name}</div></div> : null}
+          {moneyLabel(inv.amount_minor, inv.currency) ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Amount</span><div style={{ fontWeight: 600, color: '#0f172a' }}>{moneyLabel(inv.amount_minor, inv.currency)}</div></div> : null}
+          {inv.status ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Status</span><div><span className="admin-badge">{inv.status}</span></div></div> : null}
+          {inv.due_at ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Due</span><div>{new Date(inv.due_at).toLocaleDateString()}</div></div> : null}
+
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <Button className="btn btn--outline btn--small" onClick={downloadPdf}>Download PDF</Button>
+            {canManage && inv.status !== 'paid' && inv.status !== 'void' ? <Button className="btn btn--outline btn--small" onClick={() => setAction('mark-paid')}>Mark paid</Button> : null}
+            {canManage && inv.status !== 'void' ? <Button className="btn btn--outline btn--small" onClick={() => setAction('void')}>Void</Button> : null}
+            {canManage && inv.status !== 'paid' && inv.status !== 'void' ? <Button className="btn btn--danger btn--small" onClick={() => setAction('collect')}>Collect</Button> : null}
+          </div>
+
+          <div className="right"><Button className="btn btn--outline btn--small" onClick={onClose}>Close</Button></div>
+        </div>
+      ) : null}
+
+      {action ? (
+        <MoneyActionDialog
+          invoice={{ ...inv, id: invoiceId, company_id: companyId }}
+          kind={action}
+          onClose={() => setAction(null)}
+          onDone={afterAction}
+        />
+      ) : null}
+    </Dialog>
+  );
+}
+
+function SummaryKpis({ summary }) {
+  if (!summary) return null;
+  const cards = [
+    ['Outstanding', moneyLabel(summary.outstanding_minor, summary.currency)],
+    ['Collected this period', moneyLabel(summary.collected_minor, summary.currency)],
+    ['Trial accounts', summary.trial_count],
+    ['Past due', summary.past_due_count],
+  ].filter(([, v]) => v !== undefined && v !== null);
+  if (cards.length === 0) return null;
+  return (
+    <div className="admin-kpi-grid">
+      {cards.map(([label, val]) => (
+        <div className="admin-kpi-card" key={label}>
+          <div className="admin-kpi-label">{label}</div>
+          <div className="admin-kpi-val">{val}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SubscriptionsTab({ companyId }) {
+  const [offset, setOffset] = useState(0);
+  const [list, setList] = useState({ status: 'loading' });
+
+  const load = () => {
+    setList((s) => ({ ...s, status: 'loading' }));
+    internalApi('/billing/subscriptions', { params: { company: companyId || undefined, limit: PAGE_SIZE, offset } })
+      .then((data) => setList({ status: 'ready', data }))
+      .catch((error) => setList({ status: 'error', error }));
+  };
+
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [companyId, offset]);
+
+  const items = list.status === 'ready' ? (list.data.items || []) : [];
+  const total = list.status === 'ready' ? (list.data.total ?? items.length) : 0;
+
+  if (list.status === 'loading') return <p className="muted" style={{ padding: '24px 14px' }}>Loading…</p>;
+  if (list.status === 'error') return (
+    <div className="stack" style={{ padding: '24px 14px' }}>
+      <p className="note-line" role="alert">{list.error.message}</p>
+      <Button className="btn btn--outline btn--small" onClick={load}>Retry</Button>
+    </div>
+  );
+
+  return (
+    <>
+      <div className="admin-table-wrap">
+        <table className="admin-table">
+          <thead>
+            <tr>
+              <th className="admin-th">COMPANY</th>
+              <th className="admin-th">PLAN</th>
+              <th className="admin-th">STATE</th>
+              <th className="admin-th">RENEWAL</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.length === 0 ? (
+              <tr><td colSpan={4} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No subscriptions found.</td></tr>
+            ) : (
+              items.map((s) => (
+                <tr key={s.company_id || s.id}>
+                  <td className="admin-td">{s.error ? <span className="note-line" role="alert">{s.name || s.company_id}: {s.error}</span> : (s.company_name || s.name)}</td>
+                  <td className="admin-td" style={{ color: '#334155' }}>{s.plan || ''}</td>
+                  <td className="admin-td" style={{ color: '#334155' }}>{s.state || ''}</td>
+                  <td className="admin-td" style={{ color: '#334155' }}>{s.renews_at ? new Date(s.renews_at).toLocaleDateString() : ''}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+      {total > PAGE_SIZE ? (
+        <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+          <span className="muted small">{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</span>
+          <button type="button" className="admin-action-btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Prev</button>
+          <button type="button" className="admin-action-btn" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function InvoicesTab({ companyId, canManage }) {
+  const [offset, setOffset] = useState(0);
+  const [list, setList] = useState({ status: 'loading' });
+  const [inspect, setInspect] = useState(null); // {companyId, invoiceId} | null
+
+  const load = () => {
+    setList((s) => ({ ...s, status: 'loading' }));
+    internalApi('/billing/invoices', { params: { company: companyId || undefined, limit: PAGE_SIZE, offset } })
+      .then((data) => setList({ status: 'ready', data }))
+      .catch((error) => setList({ status: 'error', error }));
+  };
+
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [companyId, offset]);
+
+  const items = list.status === 'ready' ? (list.data.items || []) : [];
+  const total = list.status === 'ready' ? (list.data.total ?? items.length) : 0;
+
+  if (list.status === 'loading') return <p className="muted" style={{ padding: '24px 14px' }}>Loading…</p>;
+  if (list.status === 'error') return (
+    <div className="stack" style={{ padding: '24px 14px' }}>
+      <p className="note-line" role="alert">{list.error.message}</p>
+      <Button className="btn btn--outline btn--small" onClick={load}>Retry</Button>
+    </div>
+  );
+
+  return (
+    <>
+      <div className="admin-table-wrap">
+        <table className="admin-table">
+          <thead>
+            <tr>
+              <th className="admin-th">COMPANY</th>
+              <th className="admin-th">INVOICE</th>
+              <th className="admin-th">AMOUNT</th>
+              <th className="admin-th">STATUS</th>
+              <th className="admin-th"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.length === 0 ? (
+              <tr><td colSpan={5} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No invoices found.</td></tr>
+            ) : (
+              items.map((inv) => (
+                <tr key={inv.id}>
+                  <td className="admin-td">{inv.error ? <span className="note-line" role="alert">{inv.name || inv.id}: {inv.error}</span> : (inv.company_name || '—')}</td>
+                  <td className="admin-td">
+                    <a href="#inspect" className="admin-company-link" onClick={(e) => { e.preventDefault(); setInspect({ companyId: inv.company_id, invoiceId: inv.id }); }}>{inv.number || inv.id}</a>
+                  </td>
+                  <td className="admin-td" style={{ color: '#334155' }}>{moneyLabel(inv.amount_minor, inv.currency) || ''}</td>
+                  <td className="admin-td">{inv.status ? <span className="admin-badge">{inv.status}</span> : null}</td>
+                  <td className="admin-td" style={{ textAlign: 'right' }}>
+                    <button type="button" className="admin-action-btn" onClick={() => setInspect({ companyId: inv.company_id, invoiceId: inv.id })}>Inspect</button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+      {total > PAGE_SIZE ? (
+        <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+          <span className="muted small">{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</span>
+          <button type="button" className="admin-action-btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Prev</button>
+          <button type="button" className="admin-action-btn" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</button>
+        </div>
+      ) : null}
+
+      {inspect ? (
+        <InvoiceDetail companyId={inspect.companyId} invoiceId={inspect.invoiceId} canManage={canManage} onClose={() => setInspect(null)} onChanged={load} />
+      ) : null}
+    </>
+  );
+}
+
+function RequestsTab({ companyId, canManage }) {
+  const [offset, setOffset] = useState(0);
+  const [list, setList] = useState({ status: 'loading' });
+  const [answering, setAnswering] = useState(null);
+
+  const load = () => {
+    setList((s) => ({ ...s, status: 'loading' }));
+    internalApi('/billing/requests', { params: { company: companyId || undefined, limit: PAGE_SIZE, offset } })
+      .then((data) => setList({ status: 'ready', data }))
+      .catch((error) => setList({ status: 'error', error }));
+  };
+
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [companyId, offset]);
+
+  const items = list.status === 'ready' ? (list.data.items || []) : [];
+  const total = list.status === 'ready' ? (list.data.total ?? items.length) : 0;
+
+  if (list.status === 'loading') return <p className="muted" style={{ padding: '24px 14px' }}>Loading…</p>;
+  if (list.status === 'error') return (
+    <div className="stack" style={{ padding: '24px 14px' }}>
+      <p className="note-line" role="alert">{list.error.message}</p>
+      <Button className="btn btn--outline btn--small" onClick={load}>Retry</Button>
+    </div>
+  );
+
+  return (
+    <>
+      <div className="admin-table-wrap">
+        <table className="admin-table">
+          <thead>
+            <tr>
+              <th className="admin-th">COMPANY</th>
+              <th className="admin-th">REQUEST</th>
+              <th className="admin-th">STATUS</th>
+              {canManage ? <th className="admin-th"></th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {items.length === 0 ? (
+              <tr><td colSpan={canManage ? 4 : 3} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No requests found.</td></tr>
+            ) : (
+              items.map((r) => (
+                <tr key={r.id}>
+                  <td className="admin-td">{r.error ? <span className="note-line" role="alert">{r.name || r.id}: {r.error}</span> : (r.company_name || '—')}</td>
+                  <td className="admin-td" style={{ color: '#334155' }}>{r.message || r.note || r.type || ''}</td>
+                  <td className="admin-td">{r.status ? <span className="admin-badge">{r.status}</span> : null}</td>
+                  {canManage ? (
+                    <td className="admin-td" style={{ textAlign: 'right' }}>
+                      {r.status !== 'closed' ? <button type="button" className="admin-action-btn" onClick={() => setAnswering(r)}>Answer</button> : null}
+                    </td>
+                  ) : null}
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+      {total > PAGE_SIZE ? (
+        <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+          <span className="muted small">{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</span>
+          <button type="button" className="admin-action-btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Prev</button>
+          <button type="button" className="admin-action-btn" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</button>
+        </div>
+      ) : null}
+
+      {answering ? (
+        <AnswerRequestDialog request={answering} onClose={() => setAnswering(null)} onDone={() => { setAnswering(null); load(); }} />
+      ) : null}
+    </>
+  );
+}
+
+export default function InternalBilling() {
+  const [companyId, setCompanyId] = useState('');
+  const [tab, setTab] = useState('subscriptions');
+  const [summary, setSummary] = useState({ status: 'loading' });
+  const canManage = canInternal('billing.manage');
+
+  const loadSummary = () => {
+    setSummary({ status: 'loading' });
+    internalApi('/billing/summary', { params: { company: companyId || undefined } })
+      .then((data) => setSummary({ status: 'ready', data }))
+      .catch((error) => setSummary({ status: 'error', error }));
+  };
+
+  useEffect(() => { loadSummary(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [companyId]);
+
+  if (!canInternal('billing.read')) {
+    return (
+      <div className="admin-overview-container">
+        <AdminTopBar crumb="Billing" />
+        <p className="note-line" role="alert" style={{ marginTop: 24 }}>Your role cannot see this.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="admin-overview-container">
       <AdminTopBar crumb="Billing" />
 
-      {/* Filter controls row */}
       <div className="admin-filters-bar">
         <div className="admin-filter-group">
-          <label className="admin-filter-label">Company scope</label>
-          <select
-            className="admin-select"
-            value={companyScope}
-            onChange={(e) => setCompanyScope(e.target.value)}
-          >
-            <option value="all">All companies</option>
-            <option value="comfort">Comfort Home Services</option>
-            <option value="summit">Summit Heating & Air</option>
-            <option value="brightline">Brightline Home Services</option>
-          </select>
+          <label className="admin-filter-label">Company</label>
+          <CompanyFilter value={companyId} onChange={setCompanyId} />
         </div>
-
-        <div className="admin-filter-group">
-          <label className="admin-filter-label">Activity period</label>
-          <select
-            className="admin-select"
-            value={activityPeriod}
-            onChange={(e) => setActivityPeriod(e.target.value)}
-          >
-            <option value="7d">Last 7 days</option>
-            <option value="today">Today</option>
-            <option value="30d">Last 30 days</option>
-            <option value="month">This month</option>
-          </select>
-        </div>
-
-        <button type="button" className="admin-reset-btn" onClick={resetFilters}>
-          Reset filters
-        </button>
+        <button type="button" className="admin-reset-btn" onClick={() => setCompanyId('')}>Reset filters</button>
       </div>
 
-      {/* Header section matching screenshot */}
       <div className="admin-header-area">
         <div className="admin-eyebrow">RYTSENSE / INTERNAL CONTROL</div>
-        <div className="admin-title-row">
-          <h1 className="admin-title">Billing</h1>
-          <span className="admin-scope-pill">{scopeLabel}</span>
-        </div>
-        <p className="admin-subtitle">
-          Monitor subscriptions, usage snapshots, and invoice exceptions.
-        </p>
+        <div className="admin-title-row"><h1 className="admin-title">Billing</h1></div>
+        <p className="admin-subtitle">Monitor subscriptions, invoices, and plan-change requests.</p>
       </div>
 
-      {/* 4 KPI Metric Cards */}
-      <div className="admin-kpi-grid">
-        <div className="admin-kpi-card">
-          <div className="admin-kpi-label">Paid invoices</div>
-          <div className="admin-kpi-val">1</div>
-          <div className="admin-kpi-sub">Current sample invoice snapshot</div>
-        </div>
-        <div className="admin-kpi-card">
-          <div className="admin-kpi-label">Outstanding</div>
-          <div className="admin-kpi-val">$149</div>
-          <div className="admin-kpi-sub">Sample balance due</div>
-        </div>
-        <div className="admin-kpi-card">
-          <div className="admin-kpi-label">Trial accounts</div>
-          <div className="admin-kpi-val">1</div>
-          <div className="admin-kpi-sub">Current account snapshot</div>
-        </div>
-        <div className="admin-kpi-card">
-          <div className="admin-kpi-label">Call minutes</div>
-          <div className="admin-kpi-val">14.2</div>
-          <div className="admin-kpi-sub">Selected activity period</div>
-        </div>
-      </div>
+      {summary.status === 'ready' ? <SummaryKpis summary={summary.data} /> : null}
+      {summary.status === 'error' ? <p className="note-line" role="alert">{summary.error.message}</p> : null}
 
-      {/* Subscription accounts card */}
       <div className="admin-card">
-        <div className="admin-card-head" style={{ marginBottom: 12 }}>
-          <h2 className="admin-card-title">Subscription accounts</h2>
+        <div className="row" style={{ gap: 8, marginBottom: 14, borderBottom: '1px solid #f1f5f9' }}>
+          <button type="button" className={`admin-action-btn ${tab === 'subscriptions' ? 'admin-nav-item--on' : ''}`} onClick={() => setTab('subscriptions')}>Subscriptions</button>
+          <button type="button" className={`admin-action-btn ${tab === 'invoices' ? 'admin-nav-item--on' : ''}`} onClick={() => setTab('invoices')}>Invoices</button>
+          <button type="button" className={`admin-action-btn ${tab === 'requests' ? 'admin-nav-item--on' : ''}`} onClick={() => setTab('requests')}>Requests</button>
         </div>
 
-        <div className="admin-table-wrap">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th className="admin-th" style={{ width: 260 }}>COMPANY</th>
-                <th className="admin-th" style={{ width: 160 }}>PLAN</th>
-                <th className="admin-th" style={{ width: 200 }}>RENEWAL</th>
-                <th className="admin-th" style={{ width: 140 }}>INVOICE</th>
-                <th className="admin-th" style={{ width: 140 }}>AMOUNT</th>
-                <th className="admin-th" style={{ width: 120 }}>STATUS</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredAccounts.length === 0 ? (
-                <tr>
-                  <td colSpan={6} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>
-                    No subscription accounts found for the selected company scope.
-                  </td>
-                </tr>
-              ) : (
-                filteredAccounts.map((item) => (
-                  <tr key={item.id}>
-                    <td className="admin-td">
-                      <a
-                        href="#company"
-                        className="admin-company-link"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          setSelectedAccount(item);
-                        }}
-                      >
-                        {item.company}
-                      </a>
-                    </td>
-                    <td className="admin-td" style={{ color: '#334155' }}>
-                      {item.plan}
-                    </td>
-                    <td className="admin-td" style={{ color: '#334155' }}>
-                      {item.renewal}
-                    </td>
-                    <td className="admin-td" style={{ color: '#334155' }}>
-                      {item.invoice}
-                    </td>
-                    <td className="admin-td" style={{ color: '#334155' }}>
-                      {item.amount}
-                    </td>
-                    <td className="admin-td">
-                      <span
-                        className={`admin-badge admin-badge--${
-                          item.statusCode === 'paid'
-                            ? 'active'
-                            : item.statusCode === 'trial'
-                            ? 'trial'
-                            : 'failed'
-                        }`}
-                      >
-                        {item.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Note inside card matching screenshot exactly */}
-        <p style={{ margin: '18px 0 4px 0', fontSize: '0.78rem', color: '#64748b' }}>
-          Amounts are fictional. No payment processor, charges, refunds, or revenue reporting are connected.
-        </p>
+        {tab === 'subscriptions' ? <SubscriptionsTab companyId={companyId} /> : null}
+        {tab === 'invoices' ? <InvoicesTab companyId={companyId} canManage={canManage} /> : null}
+        {tab === 'requests' ? <RequestsTab companyId={companyId} canManage={canManage} /> : null}
       </div>
-
-      {/* Footnote matching screenshot exactly */}
-      <p className="admin-page-footnote">
-        Internal UI prototype · All companies, records, usage, and amounts are fictional. No production data or actions are connected. This page does not enforce internal access permissions.
-      </p>
-
-      {/* Account Details Modal */}
-      {selectedAccount && (
-        <Dialog
-          title={`Subscription Details · ${selectedAccount.company}`}
-          onClose={() => setSelectedAccount(null)}
-        >
-          <div style={{ padding: '4px 0' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12, borderBottom: '1px solid #f1f5f9', paddingBottom: 10 }}>
-              <div>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Current Plan</span>
-                <div style={{ fontSize: '0.95rem', fontWeight: 600, color: '#0f172a' }}>
-                  {selectedAccount.plan}
-                </div>
-              </div>
-              <div style={{ textAlign: 'right' }}>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Status</span>
-                <div>
-                  <span
-                    className={`admin-badge admin-badge--${
-                      selectedAccount.statusCode === 'paid'
-                        ? 'active'
-                        : selectedAccount.statusCode === 'trial'
-                        ? 'trial'
-                        : 'failed'
-                    }`}
-                    style={{ marginTop: 2 }}
-                  >
-                    {selectedAccount.status}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
-              <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Latest Invoice</span>
-                <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a', marginTop: 2 }}>
-                  {selectedAccount.invoice} ({selectedAccount.amount})
-                </div>
-              </div>
-              <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Renewal Timing</span>
-                <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a', marginTop: 2 }}>
-                  {selectedAccount.renewal}
-                </div>
-              </div>
-            </div>
-
-            <div style={{ marginBottom: 12 }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Seat Utilization</span>
-              <div style={{ fontSize: '0.85rem', color: '#0f172a', marginTop: 2 }}>
-                {selectedAccount.seats}
-              </div>
-            </div>
-
-            <div style={{ marginBottom: 16 }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Payment Method on File</span>
-              <div style={{ fontSize: '0.85rem', color: '#0f172a', marginTop: 2 }}>
-                {selectedAccount.paymentMethod}
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', borderTop: '1px solid #f1f5f9', paddingTop: 14 }}>
-              <Button className="btn btn--outline btn--small" onClick={() => setSelectedAccount(null)}>
-                Dismiss
-              </Button>
-            </div>
-          </div>
-        </Dialog>
-      )}
     </div>
   );
 }
-

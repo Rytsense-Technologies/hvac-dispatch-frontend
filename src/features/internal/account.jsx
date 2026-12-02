@@ -44,25 +44,29 @@ function browserLabel(ua) {
   return parts.length ? parts.join(' · ') : ua.slice(0, 40);
 }
 
-function ChangePasswordCard() {
+function ChangePasswordCard({ onChanged }) {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
   const [text, setText] = useState('');
+  const [ok, setOk] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const submit = async (e) => {
     e.preventDefault();
-    setText('');
+    setText(''); setOk(false);
     if (next !== confirm) { setText('The passwords do not match.'); return; }
     setBusy(true);
     try {
       const data = await internalApi('/auth/change-password', { method: 'POST', body: { current_password: current, new_password: next } });
       setInternalCsrf(data.csrf_token);
       setText(data.message || 'Password changed. Your other sessions have ended.');
+      setOk(true);
       setCurrent(''); setNext(''); setConfirm('');
+      onChanged?.();
     } catch (error) {
       setText(error.message);
+      setOk(false);
     } finally { setBusy(false); }
   };
 
@@ -74,7 +78,7 @@ function ChangePasswordCard() {
         <div className="field"><label htmlFor="curPw">Current password</label><input id="curPw" type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} /></div>
         <div className="field"><label htmlFor="nextPw">New password</label><input id="nextPw" type="password" autoComplete="new-password" required maxLength={128} value={next} onChange={(e) => setNext(e.target.value)} /></div>
         <div className="field"><label htmlFor="nextPw2">New password again</label><input id="nextPw2" type="password" autoComplete="new-password" required maxLength={128} value={confirm} onChange={(e) => setConfirm(e.target.value)} /></div>
-        <p className="note-line" role="alert">{text}</p>
+        {text ? <p role={ok ? 'status' : 'alert'} style={{ margin: 0, color: ok ? '#16a34a' : '#b91c1c' }}>{text}</p> : null}
         <div className="right"><button className="btn btn--primary" type="submit" disabled={busy}>Change password</button></div>
       </form>
     </section>
@@ -206,13 +210,14 @@ function SessionsCard() {
   );
 }
 
-function HistoryCard() {
+function HistoryCard({ reloadKey }) {
   const [state, setState] = useState({ status: 'loading' });
   useEffect(() => {
+    setState({ status: 'loading' });
     internalApi('/auth/login-history', { params: { limit: 50 } })
       .then((data) => setState({ status: 'ready', events: data.events || [] }))
       .catch((error) => setState({ status: 'error', error }));
-  }, []);
+  }, [reloadKey]);
 
   return (
     <section className="card stack">
@@ -237,6 +242,7 @@ function HistoryCard() {
 
 export default function InternalAccount() {
   const [staff, setStaff] = useState(internalSession.staff);
+  const [historyKey, setHistoryKey] = useState(0);
 
   const refresh = async () => {
     try {
@@ -253,10 +259,10 @@ export default function InternalAccount() {
       <h1 className="internal-page-title">My account</h1>
       <p className="internal-page-sub">{`${staff.name} · ${staff.email} · ${staff.role_label}`}</p>
       <div className="stack">
-        <ChangePasswordCard />
+        <ChangePasswordCard onChanged={() => setHistoryKey((k) => k + 1)} />
         <TwoFactorCard staff={staff} onChanged={refresh} />
         <SessionsCard />
-        <HistoryCard />
+        <HistoryCard reloadKey={historyKey} />
       </div>
     </div>
   );
