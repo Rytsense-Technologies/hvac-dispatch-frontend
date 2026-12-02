@@ -35,8 +35,13 @@ export async function api(path, { method = 'GET', params, body, headers = {} } =
   const options = { method, headers: { Accept: 'application/json', ...headers }, credentials: 'same-origin' };
   if (method !== 'GET' && csrfToken) options.headers['X-CSRF-Token'] = csrfToken;
   if (body !== undefined) {
-    options.headers['Content-Type'] = 'application/json';
-    options.body = JSON.stringify(body);
+    if (body instanceof Blob || body instanceof File) {
+      // A photo upload: send the file as-is (fetch sets Content-Type from the Blob's own type).
+      options.body = body;
+    } else {
+      options.headers['Content-Type'] = 'application/json';
+      options.body = JSON.stringify(body);
+    }
   }
   let response;
   try {

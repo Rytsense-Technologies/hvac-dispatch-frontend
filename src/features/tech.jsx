@@ -2,8 +2,13 @@
 // (/v1/tech/*). These never see another technician's jobs - a wrong id just 404s.
 import { useState, useEffect, useRef } from 'react';
 import { api, setCsrf } from '../lib/api.js';
+import { session } from '../lib/session.js';
 import { formatDateTime, formatTime, formatDay, leaveRangeText, summarizeLeaveResult } from '../lib/format.js';
 import { toast, Dialog, Button, ActionButton, Spinner, Note } from '../components/index.js';
+
+const PHOTO_KINDS = ['before', 'after', 'other'];
+const PHOTO_KIND_LABEL = { before: 'Before', after: 'After', other: 'Other' };
+const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 
 const EMPTY_LEAVE_FORM = { date: '', from_time: '', to_time: '', reason: '' };
 
@@ -105,6 +110,15 @@ export default function TechPortal() {
   const [addressInput, setAddressInput] = useState('');
   const [actionBusy, setActionBusy] = useState(null);
   const detailSeq = useRef(0);
+
+  const [jobPhotos, setJobPhotos] = useState({ status: 'idle' });
+  const [uploadingKind, setUploadingKind] = useState(null);
+  const [uploadCaption, setUploadCaption] = useState('');
+  const [photoReasonFor, setPhotoReasonFor] = useState(null);
+  const [photoReasonText, setPhotoReasonText] = useState('');
+  const fileInputRef = useRef(null);
+  // Offline uploads kept in memory only (lost on reload); flushed once the browser reports 'online'.
+  const pendingUploadsRef = useRef([]);
 
   const [contactOpen, setContactOpen] = useState(false);
   const [officeMsg, setOfficeMsg] = useState('');
@@ -212,23 +226,105 @@ export default function TechPortal() {
     }
   };
 
+  const fetchJobPhotos = async (id) => {
+    setJobPhotos({ status: 'loading' });
+    try {
+      const data = await api(`/v1/tech/jobs/${id}/photos`);
+      setJobPhotos({ status: 'ready', photos: Array.isArray(data) ? data : (data?.photos || []) });
+    } catch (error) {
+      setJobPhotos({ status: 'error', error });
+    }
+  };
+
   const openJob = (job) => {
     setNoteInput('');
     setAddressInput(job.address || '');
     setActiveJobId(job.id);
+    setPhotoReasonFor(null);
+    setPhotoReasonText('');
     fetchJobDetail(job.id);
+    fetchJobPhotos(job.id);
   };
 
   const closeJobDialog = () => {
     setActiveJobId(null);
     setJobDetail({ status: 'idle' });
+    setJobPhotos({ status: 'idle' });
     setNoteInput('');
     setAddressInput('');
+    setPhotoReasonFor(null);
+    setPhotoReasonText('');
   };
+
+  const uploadPhoto = async (jobId, kind, file, caption) => {
+    setUploadingKind(kind);
+    try {
+      await api(`/v1/tech/jobs/${jobId}/photos`, { method: 'POST', params: { kind, caption: caption || undefined }, body: file });
+      toast('Photo added.');
+      if (jobId === activeJobId) await fetchJobPhotos(jobId);
+    } catch (error) {
+      if (error.status === 0) {
+        pendingUploadsRef.current.push({ jobId, kind, file, caption });
+        toast('Offline - this photo will upload once you are back online.', 'bad');
+      } else {
+        toast(error.message, 'bad');
+      }
+    } finally {
+      setUploadingKind(null);
+    }
+  };
+
+  const chooseFileFor = (kind) => {
+    setUploadingKind(kind);
+    fileInputRef.current?.click();
+  };
+
+  const onPhotoFileChosen = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    const kind = uploadingKind;
+    if (!file || !activeJobId || !kind) { setUploadingKind(null); return; }
+    if (file.size > MAX_PHOTO_BYTES) {
+      toast('That photo is larger than 8 MB.', 'bad');
+      setUploadingKind(null);
+      return;
+    }
+    const caption = uploadCaption.trim();
+    await uploadPhoto(activeJobId, kind, file, caption);
+    setUploadCaption('');
+  };
+
+  const removePhoto = async (photoId) => {
+    try {
+      await api(`/v1/tech/photos/${photoId}`, { method: 'DELETE' });
+      toast('Photo removed.');
+      if (activeJobId) await fetchJobPhotos(activeJobId);
+    } catch (error) {
+      toast(error.message, 'bad');
+    }
+  };
+
+  useEffect(() => {
+    const flushPending = async () => {
+      while (pendingUploadsRef.current.length) {
+        const item = pendingUploadsRef.current[0];
+        try {
+          await api(`/v1/tech/jobs/${item.jobId}/photos`, { method: 'POST', params: { kind: item.kind, caption: item.caption || undefined }, body: item.file });
+          pendingUploadsRef.current.shift();
+          if (item.jobId === activeJobId) fetchJobPhotos(item.jobId);
+        } catch {
+          break; // still offline; try again on the next 'online' event
+        }
+      }
+    };
+    window.addEventListener('online', flushPending);
+    return () => window.removeEventListener('online', flushPending);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeJobId]);
 
   // Every action carries its own request {method, path, body} - send exactly that, only adding
   // location/note (or, for confirm_address, the edited address) on top. Never build the request by hand.
-  const handleAction = async (action) => {
+  const handleAction = async (action, extraBody) => {
     if (!activeJobId || action?.allowed === false) return;
     const code = actionCode(action);
     const request = action?.request;
@@ -253,12 +349,18 @@ export default function TechPortal() {
         const note = noteInput.trim();
         if (note) body.note = note;
       }
+      if (extraBody) Object.assign(body, extraBody);
       await api(request.path, { method: request.method || 'POST', body });
       toast(`${actionLabel(action)} saved.`);
       setNoteInput('');
+      setPhotoReasonFor(null);
+      setPhotoReasonText('');
       await fetchJobDetail(activeJobId);
       loadToday();
     } catch (error) {
+      // A step that needs a before/after photo answers 409 without one; offer the reason box instead
+      // of only toasting, since the person may not be able to take a photo at all.
+      if (error.status === 409 && (code === 'in_progress' || code === 'completed')) setPhotoReasonFor(code);
       toast(error.message, 'bad');
     } finally {
       setActionBusy(null);
@@ -673,6 +775,70 @@ export default function TechPortal() {
                   </div>
                 ) : null}
 
+                <div style={{ margin: '14px 0', borderTop: '1px solid #f1f5f9', paddingTop: 12 }}>
+                  <div className="tech-dialog-label" style={{ marginBottom: 8 }}>Photos</div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,.heic,.heif"
+                    style={{ display: 'none' }}
+                    onChange={onPhotoFileChosen}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Caption (optional)"
+                    value={uploadCaption}
+                    onChange={(e) => setUploadCaption(e.target.value)}
+                    style={{ width: '100%', padding: '7px 10px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem', boxSizing: 'border-box', marginBottom: 8 }}
+                  />
+                  <div className="row wrap" style={{ gap: 8, marginBottom: 10 }}>
+                    {PHOTO_KINDS.map((kind) => (
+                      <Button
+                        key={kind}
+                        className="btn btn--outline btn--small"
+                        disabled={uploadingKind !== null}
+                        onClick={() => chooseFileFor(kind)}
+                      >
+                        {uploadingKind === kind ? 'Uploading…' : `${PHOTO_KIND_LABEL[kind]} photo`}
+                      </Button>
+                    ))}
+                  </div>
+
+                  {jobPhotos.status === 'loading' ? <Spinner /> : null}
+                  {jobPhotos.status === 'error' ? <Note tone="bad" text={jobPhotos.error.message} /> : null}
+                  {jobPhotos.status === 'ready' && !jobPhotos.photos.length ? (
+                    <p className="muted small">No photos yet.</p>
+                  ) : null}
+                  {jobPhotos.status === 'ready' && jobPhotos.photos.length ? PHOTO_KINDS.map((kind) => {
+                    const items = jobPhotos.photos.filter((p) => p.kind === kind);
+                    if (!items.length) return null;
+                    return (
+                      <div key={kind} style={{ marginBottom: 8 }}>
+                        <small className="muted">{PHOTO_KIND_LABEL[kind]}</small>
+                        <div className="row wrap" style={{ gap: 8, marginTop: 4 }}>
+                          {items.map((p) => (
+                            <div key={p.id} style={{ position: 'relative' }}>
+                              <a href={p.url} target="_blank" rel="noreferrer">
+                                <img
+                                  src={p.url}
+                                  alt={p.caption || kind}
+                                  style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 4, border: '1px solid #e2e8f0', display: 'block' }}
+                                />
+                              </a>
+                              <button
+                                type="button"
+                                title="Remove photo"
+                                onClick={() => removePhoto(p.id)}
+                                style={{ position: 'absolute', top: -6, right: -6, width: 20, height: 20, borderRadius: '50%', border: 'none', background: '#ef4444', color: '#fff', fontSize: 11, cursor: 'pointer', lineHeight: '20px' }}
+                              >×</button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  }) : null}
+                </div>
+
                 <div style={{ margin: '14px 0' }}>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
                     Add a note (optional)
@@ -697,6 +863,13 @@ export default function TechPortal() {
                   {(jobDetail.data.actions || []).map((action) => {
                     const code = actionCode(action);
                     const blocked = action?.allowed === false;
+                    const hasBefore = jobPhotos.status === 'ready' && jobPhotos.photos.some((p) => p.kind === 'before');
+                    const hasAfter = jobPhotos.status === 'ready' && jobPhotos.photos.some((p) => p.kind === 'after');
+                    const needsPhoto = session.photosRequired
+                      && ((code === 'in_progress' && !hasBefore) || (code === 'completed' && !hasAfter));
+                    const label = needsPhoto
+                      ? (code === 'in_progress' ? 'Take a before photo' : 'Take an after photo')
+                      : actionLabel(action);
                     return (
                       <div key={code} className="tech-action-wrap">
                         <Button
@@ -704,10 +877,49 @@ export default function TechPortal() {
                           disabled={actionBusy !== null || blocked}
                           onClick={() => handleAction(action)}
                         >
-                          {actionBusy === code ? 'Saving…' : actionLabel(action)}
+                          {actionBusy === code ? 'Saving…' : label}
                         </Button>
                         {blocked && action?.why_not ? (
                           <p className="muted small tech-action-why-not">{action.why_not}</p>
+                        ) : null}
+                        {needsPhoto ? (
+                          <div style={{ marginTop: 4 }}>
+                            <button
+                              type="button"
+                              className="tech-contact-link"
+                              style={{ fontSize: '0.78rem' }}
+                              onClick={() => setPhotoReasonFor((v) => (v === code ? null : code))}
+                            >
+                              I can't take a photo
+                            </button>
+                            {photoReasonFor === code ? (
+                              <div style={{ marginTop: 6 }}>
+                                <textarea
+                                  rows={2}
+                                  maxLength={200}
+                                  value={photoReasonText}
+                                  onChange={(e) => setPhotoReasonText(e.target.value)}
+                                  placeholder="Why a photo isn't possible"
+                                  style={{ width: '100%', padding: '7px 10px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem', boxSizing: 'border-box', fontFamily: 'inherit', resize: 'vertical' }}
+                                />
+                                <div className="row" style={{ gap: 8, marginTop: 6 }}>
+                                  <Button
+                                    className="btn btn--primary btn--small"
+                                    disabled={actionBusy !== null || !photoReasonText.trim()}
+                                    onClick={() => handleAction(action, { photo_reason: photoReasonText.trim() })}
+                                  >
+                                    Continue without a photo
+                                  </Button>
+                                  <Button
+                                    className="btn btn--outline btn--small"
+                                    onClick={() => { setPhotoReasonFor(null); setPhotoReasonText(''); }}
+                                  >
+                                    Cancel
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
                         ) : null}
                       </div>
                     );

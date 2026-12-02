@@ -118,6 +118,160 @@ function JobEvents({ job }) {
   return <div>{body}</div>;
 }
 
+const PHOTO_KIND_LABEL = { before: 'Before', after: 'After', other: 'Other' };
+
+// "Photos OK" / "Needs attention" for a job's photos, and the current mark if one is set.
+function PhotoReviewControls({ jobId, review, onDone }) {
+  const [busy, run] = useRun();
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [note, setNote] = useState('');
+
+  const mark = (status, noteText) => run(async () => {
+    await api(`/v1/dispatch/jobs/${jobId}/photos/review`, { method: 'POST', body: { status, ...(noteText ? { note: noteText } : {}) } });
+    toast(status === 'ok' ? 'Marked OK.' : 'Marked needs attention.');
+    setNoteOpen(false);
+    setNote('');
+    onDone();
+  });
+
+  return (
+    <div className="stack" style={{ marginTop: 10 }}>
+      {review ? (
+        <p className="muted small">
+          {`Currently marked ${review.status === 'ok' ? 'OK' : 'needs attention'} by ${review.by} · ${formatDateTime(review.at)}`}
+          {review.note ? ` · ${review.note}` : ''}
+        </p>
+      ) : null}
+      <div className="row" style={{ gap: 8 }}>
+        <button type="button" className="btn btn--outline btn--small" disabled={busy} onClick={() => mark('ok')}>Photos OK</button>
+        <button type="button" className="btn btn--outline btn--small" disabled={busy} onClick={() => setNoteOpen((v) => !v)}>Needs attention</button>
+      </div>
+      {noteOpen ? (
+        <div className="stack">
+          <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What needs attention?" />
+          <div className="row" style={{ gap: 8 }}>
+            <button type="button" className="btn btn--primary btn--small" disabled={busy || !note.trim()} onClick={() => mark('attention', note.trim())}>Save</button>
+            <button type="button" className="btn btn--outline btn--small" onClick={() => { setNoteOpen(false); setNote(''); }}>Cancel</button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+// A job's before/after/other photos, grouped, with delete and the review mark (admin/dispatcher only).
+function PhotosPanel({ job }) {
+  const [state, setState] = useState({ status: 'loading' });
+  const load = useCallback(() => {
+    setState({ status: 'loading' });
+    api(`/v1/dispatch/jobs/${job.id}/photos`)
+      .then((data) => setState({ status: 'ready', photos: data.photos || [], review: data.review || null }))
+      .catch((error) => setState({ status: 'error', error }));
+  }, [job.id]);
+  useEffect(load, [load]);
+
+  const canManage = can('dispatcher', 'admin');
+
+  const remove = async (id) => {
+    try {
+      await api(`/v1/dispatch/photos/${id}`, { method: 'DELETE' });
+      toast('Photo removed.');
+      load();
+    } catch (error) {
+      toast(error.message, 'bad');
+    }
+  };
+
+  let body;
+  if (state.status === 'loading') body = <Spinner />;
+  else if (state.status === 'error') body = <ErrorBox error={state.error} />;
+  else {
+    const { photos, review } = state;
+    body = (
+      <>
+        {photos.length ? ['before', 'after', 'other'].map((kind) => {
+          const items = photos.filter((p) => p.kind === kind);
+          if (!items.length) return null;
+          return (
+            <div key={kind} style={{ marginBottom: 8 }}>
+              <small className="muted">{PHOTO_KIND_LABEL[kind]}</small>
+              <div className="row wrap" style={{ gap: 8, marginTop: 4 }}>
+                {items.map((p) => (
+                  <div key={p.id} style={{ position: 'relative' }}>
+                    <a href={p.url} target="_blank" rel="noreferrer">
+                      <img src={p.url} alt={p.caption || kind} style={{ width: 84, height: 84, objectFit: 'cover', borderRadius: 4, border: '1px solid #e2e8f0', display: 'block' }} />
+                    </a>
+                    {canManage ? (
+                      <button
+                        type="button"
+                        title="Remove photo"
+                        onClick={() => remove(p.id)}
+                        style={{ position: 'absolute', top: -6, right: -6, width: 20, height: 20, borderRadius: '50%', border: 'none', background: '#ef4444', color: '#fff', fontSize: 11, cursor: 'pointer', lineHeight: '20px' }}
+                      >×</button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        }) : <Empty text="No photos yet." />}
+        {canManage && photos.length ? <PhotoReviewControls jobId={job.id} review={review} onDone={load} /> : null}
+      </>
+    );
+  }
+
+  return (
+    <section className="stack" aria-label="Photos">
+      <h3>Photos</h3>
+      {body}
+    </section>
+  );
+}
+
+// Finished jobs with photos nobody has reviewed yet.
+function PhotosToCheck({ onOpenJob }) {
+  const [state, setState] = useState({ status: 'loading' });
+  useEffect(() => {
+    let current = true;
+    api('/v1/dispatch/photos/waiting')
+      .then(({ jobs: list }) => { if (current) setState({ status: 'ready', jobs: list || [] }); })
+      .catch((error) => { if (current) setState({ status: 'error', error }); });
+    return () => { current = false; };
+  }, []);
+
+  if (state.status !== 'ready' || !state.jobs.length) return null;
+
+  return (
+    <section className="jobs-unassigned-card" aria-label="Photos to check">
+      <div className="jobs-unassigned-card__head">
+        <div className="row">
+          <span className="badge badge--warn">Action Required</span>
+          <h3>Photos to check ({state.jobs.length})</h3>
+        </div>
+        <small className="muted">Finished jobs with photos nobody has looked at yet</small>
+      </div>
+      <div className="stack">
+        {state.jobs.map((j) => (
+          <button
+            key={j.job_id}
+            type="button"
+            className="job-card"
+            style={{ width: '100%', textAlign: 'left', cursor: 'pointer', background: 'none' }}
+            onClick={() => onOpenJob(j)}
+          >
+            <div className="job-card__body">
+              <strong className="job-card__title">{j.service_type || 'Job'}</strong>
+              <small className="block muted">
+                {`${j.completed_at ? `Completed ${formatDateTime(j.completed_at)}` : ''} · ${j.photos} photo${j.photos === 1 ? '' : 's'}`}
+              </small>
+            </div>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 // Quotes and invoices for a finished job (hidden entirely when billing is switched off).
 function BillingFor({ job, reload }) {
   const [data, setData] = useState(null);
@@ -201,6 +355,9 @@ function JobDrawer({ job, reload, onClose }) {
             <div className="drawer-card">
               <h4>Activity & History</h4>
               <JobEvents job={job} />
+            </div>
+            <div className="drawer-card">
+              <PhotosPanel job={job} />
             </div>
             {job.progress === 'completed' ? (
               <div className="drawer-card">
@@ -389,6 +546,12 @@ export default function Jobs() {
   }, [googleKey, googleOn]);
 
   const open = useCallback((job) => setOpened(job), []);
+  // "Photos to check" can point at a job outside the currently loaded date; fall back to a minimal
+  // stand-in (status 'completed' so the drawer shows History/Photos, not the "assign" panel).
+  const openPhotoJob = useCallback((row) => {
+    const existing = jobsRef.current.find((j) => j.id === row.job_id);
+    setOpened(existing || { id: row.job_id, service_type: row.service_type, status: 'completed', progress: 'completed', technician_id: row.technician_id });
+  }, []);
   const step = async (job, [event, label]) => {
     await api(`/v1/dispatch/jobs/${job.id}/progress`, { method: 'POST', body: { event } });
     toast(`${label} recorded.`);
@@ -537,6 +700,8 @@ export default function Jobs() {
           ) : null}
         </div>
       </PageHeader>
+
+      {watchers ? <PhotosToCheck onOpenJob={openPhotoJob} /> : null}
 
       {/* Dispatcher status strip / KPI ribbon */}
       {hasJobs ? (

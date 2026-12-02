@@ -27,7 +27,7 @@ const DETAIL_LABELS = {
   equipment_type: "Equipment", brand: "Brand", age: "Age", symptoms: "What is happening", location_in_home: "Where",
   severity: "How bad", started: "Started", water_shutoff: "Water shut off", safety_concern: "Safety concern",
 };
-const TABS = [["overview", "Overview"], ["requests", "Requests"], ["appointments", "Appointments"], ["memory", "What we remember"], ["profile", "Profile"]];
+const TABS = [["overview", "Overview"], ["requests", "Requests"], ["appointments", "Appointments"], ["photos", "Photos"], ["memory", "What we remember"], ["profile", "Profile"]];
 
 // ---- talking to the API -------------------------------------------------------------------------
 class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } }
@@ -52,6 +52,20 @@ async function api(path, { method = "GET", body, auth = true } = {}) {
     throw new ApiError(response.status, detail);
   }
   return data;
+}
+
+// A photo is private: fetched with the same bearer token, never as a plain <img src> (which cannot
+// send an Authorization header). fetch() follows the 5-minute redirect an S3-backed photo answers with.
+async function fetchPhotoBlob(id) {
+  let response;
+  try {
+    response = await fetch(`${API}/v1/portal/photos/${id}`, { headers: session.token ? { Authorization: `Bearer ${session.token}` } : {} });
+  } catch {
+    throw new ApiError(0, "Cannot reach the server. Check your connection and try again.");
+  }
+  if (response.status === 401) { onSignedOut(); throw new ApiError(401, "Your session ended. Please log in again."); }
+  if (!response.ok) throw new ApiError(response.status, response.status === 404 ? "This photo is not available." : "Could not load this photo.");
+  return response.blob();
 }
 
 // ---- formatting --------------------------------------------------------------------------------------
@@ -338,6 +352,53 @@ function MemoryView({ onForgotten }) {
   );
 }
 
+// Loads a private photo via the bearer-token API and shows it as an object URL - never a bare
+// <img src="/v1/portal/photos/{id}"> (the browser would send no Authorization header for it).
+function PrivatePhoto({ id, alt }) {
+  const [url, setUrl] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let current = true;
+    let created = null;
+    fetchPhotoBlob(id).then((blob) => {
+      if (!current) return;
+      created = URL.createObjectURL(blob);
+      setUrl(created);
+    }).catch(() => { if (current) setFailed(true); });
+    return () => { current = false; if (created) URL.revokeObjectURL(created); };
+  }, [id]);
+  if (failed) return <div className="card empty">This photo is not available.</div>;
+  if (!url) return <p className="muted">Loading…</p>;
+  return <img src={url} alt={alt} style={{ width: "100%", borderRadius: 8, display: "block" }} />;
+}
+
+function PhotosView({ me }) {
+  const { data, error } = useLoad(() => api("/photos"));
+  if (error) return <Notice text={error.message} kind="error" />;
+  if (!data) return <Loading />;
+  const { photos } = data;
+  const timezone = me && me.timezone;
+  return (
+    <>
+      <h1>Photos of your visits</h1>
+      <p className="muted">After photos from your finished jobs.</p>
+      {photos.length ? (
+        <div className="tiles" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))" }}>
+          {photos.map((p) => (
+            <article className="card" key={p.id}>
+              <PrivatePhoto id={p.id} alt={p.caption || p.service_type || "Visit photo"} />
+              <p className="muted small" style={{ marginTop: ".5rem" }}>
+                {[p.service_type, p.completed_at ? when(p.completed_at, timezone) : ""].filter(Boolean).join(" · ")}
+              </p>
+              {p.caption ? <p>{p.caption}</p> : null}
+            </article>
+          ))}
+        </div>
+      ) : <div className="card empty">No photos yet.</div>}
+    </>
+  );
+}
+
 function ProfileView({ me }) {
   const c = me.customer || {};
   const row = (label, value) => [<dt key="dt">{label}</dt>, <dd key="dd">{value || "Not on file"}</dd>];
@@ -356,6 +417,7 @@ function Panel({ tab, me, onTab, onForgotten }) {
       {tab === "overview" ? <OverviewView me={me} onTab={onTab} />
         : tab === "requests" ? <RequestsView me={me} />
         : tab === "appointments" ? <AppointmentsView me={me} />
+        : tab === "photos" ? <PhotosView me={me} />
         : tab === "memory" ? <MemoryView onForgotten={onForgotten} />
         : <ProfileView me={me} />}
     </div>

@@ -101,6 +101,8 @@ function LoginForm({ message, setupOpen, signupOpen, onSignedIn, onRegister, onS
         setPassword('');
         session.role = 'technician';
         session.user = data.user || { name: data.identity?.name || 'Technician' };
+        const techSession = await api('/v1/tech/session').catch(() => null);
+        session.photosRequired = !!techSession?.photos_required;
         onSignedIn(data);
         navigate('/tech');
         return;
@@ -696,6 +698,7 @@ export default function App() {
           try {
             const techSession = await api('/v1/tech/session');
             session.role = 'technician';
+            session.photosRequired = !!techSession?.photos_required;
             setCsrf(techSession?.csrf_token || null);
           } catch {
             // No valid technician session either: show the technician sign-in, not a default name.

@@ -1,7 +1,9 @@
 // Who is signed in. Set by App.jsx after sign-in; the screens read it to decide what to offer.
 // `user` is the fuller profile (name, email, phone, status...) the login/me/register calls return -
 // role/actor/tenant stay the three fields every screen already keyed off before the email+password login existed.
-export const session = { role: null, actor: null, tenant: null, user: null };
+// photosRequired: whether a technician must attach a before/after photo (or give a reason) to
+// start or finish a job - set from GET/POST /v1/tech/session, only meaningful for role 'technician'.
+export const session = { role: null, actor: null, tenant: null, user: null, photosRequired: false };
 
 // Does the signed-in person have one of these roles? (The server decides for real; this only hides what it would refuse.)
 export const can = (...roles) => roles.includes(session.role);
