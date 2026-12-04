@@ -159,36 +159,66 @@ function PhotoReviewControls({ jobId, review, onDone }) {
   );
 }
 
-// A job's before/after/other photos, grouped, with delete and the review mark (admin/dispatcher only).
-function PhotosPanel({ job }) {
+// A job's before/after/other photos, grouped, with delete, the review mark, and the dispute hold
+// (admin/dispatcher only; releasing a hold is admin-only).
+function PhotosPanel({ job, onChanged }) {
   const [state, setState] = useState({ status: 'loading' });
+  const [holdNoteOpen, setHoldNoteOpen] = useState(false);
+  const [holdNote, setHoldNote] = useState('');
+  const [busy, run] = useRun();
   const load = useCallback(() => {
     setState({ status: 'loading' });
     api(`/v1/dispatch/jobs/${job.id}/photos`)
-      .then((data) => setState({ status: 'ready', photos: data.photos || [], review: data.review || null }))
+      .then((data) => setState({ status: 'ready', photos: data.photos || [], review: data.review || null, hold: data.hold || null }))
       .catch((error) => setState({ status: 'error', error }));
   }, [job.id]);
   useEffect(load, [load]);
 
   const canManage = can('dispatcher', 'admin');
+  const canRelease = can('admin');
 
   const remove = async (id) => {
+    if (!window.confirm('Delete this photo?')) return;
     try {
       await api(`/v1/dispatch/photos/${id}`, { method: 'DELETE' });
       toast('Photo removed.');
       load();
+      onChanged?.();
     } catch (error) {
       toast(error.message, 'bad');
     }
   };
 
+  const holdPhotos = (reason) => run(async () => {
+    await api(`/v1/dispatch/jobs/${job.id}/photos/hold`, { method: 'POST', body: { reason } });
+    toast('Photos kept for a dispute.');
+    setHoldNoteOpen(false);
+    setHoldNote('');
+    load();
+    onChanged?.();
+  });
+
+  const releaseHold = (reason) => run(async () => {
+    await api(`/v1/dispatch/jobs/${job.id}/photos/hold/release`, { method: 'POST', body: { reason } });
+    toast('Hold released.');
+    setHoldNoteOpen(false);
+    setHoldNote('');
+    load();
+    onChanged?.();
+  });
+
   let body;
   if (state.status === 'loading') body = <Spinner />;
   else if (state.status === 'error') body = <ErrorBox error={state.error} />;
   else {
-    const { photos, review } = state;
+    const { photos, review, hold } = state;
     body = (
       <>
+        {hold ? (
+          <p className="note-line" role="alert" style={{ color: '#b91c1c', fontWeight: 600 }}>
+            {`Kept for a dispute: ${hold.reason}`}
+          </p>
+        ) : null}
         {photos.length ? ['before', 'after', 'other'].map((kind) => {
           const items = photos.filter((p) => p.kind === kind);
           if (!items.length) return null;
@@ -201,7 +231,7 @@ function PhotosPanel({ job }) {
                     <a href={p.url} target="_blank" rel="noreferrer">
                       <img src={p.url} alt={p.caption || kind} style={{ width: 84, height: 84, objectFit: 'cover', borderRadius: 4, border: '1px solid #e2e8f0', display: 'block' }} />
                     </a>
-                    {canManage ? (
+                    {canManage && !hold ? (
                       <button
                         type="button"
                         title="Remove photo"
@@ -215,7 +245,43 @@ function PhotosPanel({ job }) {
             </div>
           );
         }) : <Empty text="No photos yet." />}
-        {canManage && photos.length ? <PhotoReviewControls jobId={job.id} review={review} onDone={load} /> : null}
+        {canManage && photos.length ? <PhotoReviewControls jobId={job.id} review={review} onDone={() => { load(); onChanged?.(); }} /> : null}
+        {canManage && photos.length ? (
+          <div className="stack" style={{ marginTop: 10 }}>
+            {hold ? (
+              <>
+                <p className="muted small">{`Held by ${hold.by} · ${formatDateTime(hold.at)}`}</p>
+                {canRelease ? (
+                  holdNoteOpen ? (
+                    <div className="stack">
+                      <textarea rows={2} value={holdNote} onChange={(e) => setHoldNote(e.target.value)} placeholder="Reason for releasing" />
+                      {holdNote.trim().length > 0 && holdNote.trim().length < 3 ? <small className="muted" style={{ color: '#b91c1c' }}>Enter at least 3 characters.</small> : null}
+                      <div className="row" style={{ gap: 8 }}>
+                        <button type="button" className="btn btn--primary btn--small" disabled={busy || holdNote.trim().length < 3} onClick={() => releaseHold(holdNote.trim())}>Save</button>
+                        <button type="button" className="btn btn--outline btn--small" onClick={() => { setHoldNoteOpen(false); setHoldNote(''); }}>Cancel</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button type="button" className="btn btn--outline btn--small" disabled={busy} onClick={() => setHoldNoteOpen(true)}>Release hold</button>
+                  )
+                ) : null}
+              </>
+            ) : (
+              holdNoteOpen ? (
+                <div className="stack">
+                  <textarea rows={2} value={holdNote} onChange={(e) => setHoldNote(e.target.value)} placeholder="Why are these photos being kept?" />
+                  {holdNote.trim().length > 0 && holdNote.trim().length < 3 ? <small className="muted" style={{ color: '#b91c1c' }}>Enter at least 3 characters.</small> : null}
+                  <div className="row" style={{ gap: 8 }}>
+                    <button type="button" className="btn btn--primary btn--small" disabled={busy || holdNote.trim().length < 3} onClick={() => holdPhotos(holdNote.trim())}>Save</button>
+                    <button type="button" className="btn btn--outline btn--small" onClick={() => { setHoldNoteOpen(false); setHoldNote(''); }}>Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <button type="button" className="btn btn--outline btn--small" disabled={busy} onClick={() => setHoldNoteOpen(true)}>Keep photos</button>
+              )
+            )}
+          </div>
+        ) : null}
       </>
     );
   }
@@ -228,18 +294,28 @@ function PhotosPanel({ job }) {
   );
 }
 
-// Finished jobs with photos nobody has reviewed yet.
-function PhotosToCheck({ onOpenJob }) {
+// Finished jobs with photos nobody has reviewed yet. Refetches whenever refreshToken changes
+// (bumped after any review/hold/delete action, so this list empties as items are handled).
+function PhotosToCheck({ onOpenJob, refreshToken }) {
   const [state, setState] = useState({ status: 'loading' });
   useEffect(() => {
     let current = true;
+    setState({ status: 'loading' });
     api('/v1/dispatch/photos/waiting')
       .then(({ jobs: list }) => { if (current) setState({ status: 'ready', jobs: list || [] }); })
       .catch((error) => { if (current) setState({ status: 'error', error }); });
     return () => { current = false; };
-  }, []);
+  }, [refreshToken]);
 
-  if (state.status !== 'ready' || !state.jobs.length) return null;
+  if (state.status === 'loading') return null;
+  if (state.status === 'error') {
+    return (
+      <section className="jobs-unassigned-card" aria-label="Photos to check">
+        <ErrorBox error={state.error} />
+      </section>
+    );
+  }
+  if (!state.jobs.length) return null;
 
   return (
     <section className="jobs-unassigned-card" aria-label="Photos to check">
@@ -263,6 +339,59 @@ function PhotosToCheck({ onOpenJob }) {
               <strong className="job-card__title">{j.service_type || 'Job'}</strong>
               <small className="block muted">
                 {`${j.completed_at ? `Completed ${formatDateTime(j.completed_at)}` : ''} · ${j.photos} photo${j.photos === 1 ? '' : 's'}`}
+              </small>
+            </div>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// Jobs whose photos are being kept for a dispute (complaint, payment problem or legal matter).
+function PhotosHeld({ onOpenJob, refreshToken }) {
+  const [state, setState] = useState({ status: 'loading' });
+  useEffect(() => {
+    let current = true;
+    setState({ status: 'loading' });
+    api('/v1/dispatch/photos/held')
+      .then(({ jobs: list }) => { if (current) setState({ status: 'ready', jobs: list || [] }); })
+      .catch((error) => { if (current) setState({ status: 'error', error }); });
+    return () => { current = false; };
+  }, [refreshToken]);
+
+  if (state.status === 'loading') return null;
+  if (state.status === 'error') {
+    return (
+      <section className="jobs-unassigned-card" aria-label="Kept for a dispute">
+        <ErrorBox error={state.error} />
+      </section>
+    );
+  }
+  if (!state.jobs.length) return null;
+
+  return (
+    <section className="jobs-unassigned-card" aria-label="Kept for a dispute">
+      <div className="jobs-unassigned-card__head">
+        <div className="row">
+          <span className="badge badge--warn">Kept for a dispute</span>
+          <h3>Held photos ({state.jobs.length})</h3>
+        </div>
+        <small className="muted">Photos kept back for a complaint, payment problem or legal matter</small>
+      </div>
+      <div className="stack">
+        {state.jobs.map((j) => (
+          <button
+            key={j.job_id}
+            type="button"
+            className="job-card"
+            style={{ width: '100%', textAlign: 'left', cursor: 'pointer', background: 'none' }}
+            onClick={() => onOpenJob(j)}
+          >
+            <div className="job-card__body">
+              <strong className="job-card__title">{j.service_type || 'Job'}</strong>
+              <small className="block muted">
+                {`${j.reason} · by ${j.by} · ${formatDateTime(j.at)}`}
               </small>
             </div>
           </button>
@@ -326,7 +455,7 @@ function BillingFor({ job, reload }) {
   );
 }
 
-function JobDrawer({ job, reload, onClose }) {
+function JobDrawer({ job, reload, onClose, onPhotosChanged }) {
   const pending = job.status === 'pending';
   return (
     <Overlay title={job.service_type || 'Job'} onClose={onClose} wide>
@@ -341,7 +470,7 @@ function JobDrawer({ job, reload, onClose }) {
           <Details rows={[
             ['Customer', job.customer_name], ['Address', job.address], ['Technician', job.technician_name],
             ['Planned arrival', job.scheduled_at && formatDateTime(job.scheduled_at)], ['Customer window', `${formatTime(job.window_start)} – ${formatTime(job.window_end)}`],
-            ['Duration', `${job.duration_minutes} min`], ['Area', job.service_area], ['Needs', (job.required_skills || []).join(', ')], ['What the customer said', job.description],
+            ['Duration', job.duration_minutes != null ? `${job.duration_minutes} min` : null], ['Area', job.service_area], ['Needs', (job.required_skills || []).join(', ')], ['What the customer said', job.description],
           ]} />
         </div>
         {pending ? (
@@ -357,7 +486,7 @@ function JobDrawer({ job, reload, onClose }) {
               <JobEvents job={job} />
             </div>
             <div className="drawer-card">
-              <PhotosPanel job={job} />
+              <PhotosPanel job={job} onChanged={onPhotosChanged} />
             </div>
             {job.progress === 'completed' ? (
               <div className="drawer-card">
@@ -461,6 +590,7 @@ export default function Jobs() {
   const [google, setGoogle] = useState(null);
   const [googleFailed, setGoogleFailed] = useState(false);
   const [opened, setOpened] = useState(null);
+  const [photosToken, setPhotosToken] = useState(0);
 
   const watchers = can('dispatcher', 'approver', 'admin');
   const jobsRef = useRef(jobs);
@@ -701,7 +831,12 @@ export default function Jobs() {
         </div>
       </PageHeader>
 
-      {watchers ? <PhotosToCheck onOpenJob={openPhotoJob} /> : null}
+      {watchers ? (
+        <>
+          <PhotosToCheck onOpenJob={openPhotoJob} refreshToken={photosToken} />
+          <PhotosHeld onOpenJob={openPhotoJob} refreshToken={photosToken} />
+        </>
+      ) : null}
 
       {/* Dispatcher status strip / KPI ribbon */}
       {hasJobs ? (
@@ -832,7 +967,14 @@ export default function Jobs() {
         </main>
       </div>
 
-      {opened ? <JobDrawer job={opened} reload={reload} onClose={() => setOpened(null)} /> : null}
+      {opened ? (
+        <JobDrawer
+          job={opened}
+          reload={reload}
+          onClose={() => setOpened(null)}
+          onPhotosChanged={() => setPhotosToken((t) => t + 1)}
+        />
+      ) : null}
     </div>
   );
 }

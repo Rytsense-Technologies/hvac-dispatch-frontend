@@ -3,10 +3,25 @@
 import { useEffect, useState } from 'react';
 import { Dialog, Button, toast } from '../../components/index.js';
 import AdminTopBar from './adminTopBar.jsx';
-import { internalApi } from '../../lib/internalApi.js';
+import { internalApi, InternalApiError } from '../../lib/internalApi.js';
 import { canInternal } from '../../app/internalSession.js';
 
 const PAGE_SIZE = 20;
+
+function formatDuration(seconds) {
+  if (seconds === null || seconds === undefined) return '';
+  const total = Math.max(0, Math.round(seconds));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function outcomeBadgeClass(code) {
+  if (code === 'booked') return 'admin-badge--booked';
+  if (code === 'callback') return 'admin-badge--callback';
+  if (code === 'review') return 'admin-badge--review';
+  return 'admin-badge--failed';
+}
 
 function CallDetail({ companyId, callId, onClose }) {
   const [state, setState] = useState({ status: 'loading' });
@@ -23,7 +38,7 @@ function CallDetail({ companyId, callId, onClose }) {
   const c = state.status === 'ready' ? state.data : null;
 
   return (
-    <Dialog title={c ? `Call · ${c.code || c.id}` : 'Call'} onClose={onClose}>
+    <Dialog title={c ? `Call · ${c.reference}` : 'Call'} onClose={onClose}>
       {state.status === 'loading' ? <p className="muted">Loading…</p> : null}
       {state.status === 'error' ? (
         <div className="stack">
@@ -33,34 +48,37 @@ function CallDetail({ companyId, callId, onClose }) {
       ) : null}
       {c ? (
         <div style={{ padding: '4px 0' }}>
-          {c.caller || c.phone ? (
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
-              <span style={{ color: '#64748b', fontSize: '0.82rem' }}>Caller</span>
-              <span style={{ color: '#0f172a', fontSize: '0.88rem' }}>{[c.caller, c.phone].filter(Boolean).join(' · ')}</span>
-            </div>
-          ) : null}
-          {c.type || c.agent ? (
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
-              <span style={{ color: '#64748b', fontSize: '0.82rem' }}>Type / Agent</span>
-              <span style={{ color: '#0f172a', fontSize: '0.88rem' }}>{[c.type, c.agent].filter(Boolean).join(' · ')}</span>
-            </div>
-          ) : null}
-          {c.duration ? (
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+            <span style={{ color: '#64748b', fontSize: '0.82rem' }}>Direction / Channel</span>
+            <span style={{ color: '#0f172a', fontSize: '0.88rem' }}>{[c.direction, c.channel].filter(Boolean).join(' · ')}</span>
+          </div>
+          {c.duration_seconds !== undefined ? (
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
               <span style={{ color: '#64748b', fontSize: '0.82rem' }}>Duration</span>
-              <span style={{ color: '#0f172a', fontSize: '0.88rem' }}>{c.duration}</span>
+              <span style={{ color: '#0f172a', fontSize: '0.88rem' }}>{formatDuration(c.duration_seconds)}</span>
+            </div>
+          ) : null}
+          {c.turns !== undefined ? (
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+              <span style={{ color: '#64748b', fontSize: '0.82rem' }}>Exchanges</span>
+              <span style={{ color: '#0f172a', fontSize: '0.88rem' }}>{c.turns}</span>
             </div>
           ) : null}
           {c.outcome ? (
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
               <span style={{ color: '#64748b', fontSize: '0.82rem' }}>Outcome</span>
-              <span className="admin-badge">{c.outcome}</span>
+              <span className={`admin-badge ${outcomeBadgeClass(c.outcome.code)}`}>{c.outcome.label}</span>
             </div>
           ) : null}
-          {c.transcript ? (
-            <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: 12, marginBottom: 16 }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#0f172a', display: 'block', marginBottom: 4 }}>Transcript</span>
-              <p style={{ margin: 0, fontSize: '0.85rem', color: '#334155', lineHeight: 1.5 }}>{c.transcript}</p>
+          {c.reason ? (
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+              <span style={{ color: '#64748b', fontSize: '0.82rem' }}>Reason</span>
+              <span style={{ color: '#0f172a', fontSize: '0.88rem' }}>{c.reason}</span>
+            </div>
+          ) : null}
+          {c.short_call ? (
+            <div style={{ marginBottom: 12 }}>
+              <span className="admin-badge" style={{ color: '#b91c1c' }}>Short call</span>
             </div>
           ) : null}
           <div className="right"><Button className="btn btn--primary btn--small" onClick={onClose}>Done</Button></div>
@@ -75,15 +93,19 @@ export default function CallsNumbers() {
   const [tab, setTab] = useState('calls');
   const [company, setCompany] = useState('');
   const [companies, setCompanies] = useState([]);
+  const [companyScopeHidden, setCompanyScopeHidden] = useState(false);
   const [callsOffset, setCallsOffset] = useState(0);
-  const [numbersOffset, setNumbersOffset] = useState(0);
   const [calls, setCalls] = useState({ status: 'loading' });
   const [numbers, setNumbers] = useState({ status: 'loading' });
   const [inspectCall, setInspectCall] = useState(null); // {companyId, callId} | null
 
   useEffect(() => {
     if (!canRead) return;
-    internalApi('/companies', { params: { limit: 100 } }).then((data) => setCompanies(data.items || [])).catch(() => {});
+    internalApi('/companies', { params: { limit: 200 } })
+      .then((data) => setCompanies(data.items || []))
+      .catch((error) => {
+        if (error instanceof InternalApiError && error.status === 403) setCompanyScopeHidden(true);
+      });
   }, [canRead]);
 
   const loadCalls = () => {
@@ -94,20 +116,19 @@ export default function CallsNumbers() {
   };
   const loadNumbers = () => {
     setNumbers((s) => ({ ...s, status: 'loading' }));
-    internalApi('/numbers', { params: { company: company || undefined, limit: PAGE_SIZE, offset: numbersOffset } })
+    internalApi('/numbers', { params: { company: company || undefined } })
       .then((data) => setNumbers({ status: 'ready', data }))
       .catch((error) => setNumbers({ status: 'error', error }));
   };
 
   useEffect(() => { if (canRead && tab === 'calls') loadCalls(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, tab, company, callsOffset]);
-  useEffect(() => { if (canRead && tab === 'numbers') loadNumbers(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, tab, company, numbersOffset]);
+  useEffect(() => { if (canRead && tab === 'numbers') loadNumbers(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, tab, company]);
 
-  const resetFilters = () => { setCompany(''); setCallsOffset(0); setNumbersOffset(0); toast('Filters reset.'); };
+  const resetFilters = () => { setCompany(''); setCallsOffset(0); toast('Filters reset.'); };
 
   const callItems = calls.status === 'ready' ? (calls.data.items || []) : [];
   const callTotal = calls.status === 'ready' ? (calls.data.total ?? callItems.length) : 0;
   const numberItems = numbers.status === 'ready' ? (numbers.data.items || []) : [];
-  const numberTotal = numbers.status === 'ready' ? (numbers.data.total ?? numberItems.length) : 0;
 
   return (
     <div className="admin-overview-container">
@@ -118,13 +139,15 @@ export default function CallsNumbers() {
       ) : (
         <>
           <div className="admin-filters-bar">
-            <div className="admin-filter-group">
-              <label className="admin-filter-label">Company</label>
-              <select className="admin-select" value={company} onChange={(e) => { setCallsOffset(0); setNumbersOffset(0); setCompany(e.target.value); }}>
-                <option value="">All companies</option>
-                {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
+            {!companyScopeHidden ? (
+              <div className="admin-filter-group">
+                <label className="admin-filter-label">Company</label>
+                <select className="admin-select" value={company} onChange={(e) => { setCallsOffset(0); setCompany(e.target.value); }}>
+                  <option value="">All companies</option>
+                  {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </div>
+            ) : null}
             <button type="button" className="admin-reset-btn" onClick={resetFilters}>Reset filters</button>
           </div>
 
@@ -155,39 +178,38 @@ export default function CallsNumbers() {
                   <table className="admin-table">
                     <thead>
                       <tr>
-                        <th className="admin-th" style={{ width: 110 }}>CALL</th>
+                        <th className="admin-th" style={{ width: 90 }}>CALL</th>
                         <th className="admin-th" style={{ width: 220 }}>COMPANY</th>
-                        <th className="admin-th" style={{ width: 180 }}>TYPE / AGENT</th>
-                        <th className="admin-th" style={{ width: 110 }}>DURATION</th>
+                        <th className="admin-th" style={{ width: 120 }}>DIRECTION</th>
+                        <th className="admin-th" style={{ width: 100 }}>CHANNEL</th>
+                        <th className="admin-th" style={{ width: 100 }}>DURATION</th>
                         <th className="admin-th" style={{ width: 160 }}>OUTCOME</th>
                         <th className="admin-th" style={{ width: 80 }}></th>
                       </tr>
                     </thead>
                     <tbody>
                       {callItems.length === 0 ? (
-                        <tr><td colSpan={6} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No calls found.</td></tr>
+                        <tr><td colSpan={7} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No calls found.</td></tr>
                       ) : (
                         callItems.map((call) => (
                           <tr key={call.id}>
-                            {call.error ? (
-                              <td className="admin-td" colSpan={6} style={{ color: '#b91c1c' }}>{call.code || call.id}: {call.error}</td>
-                            ) : (
-                              <>
-                                <td className="admin-td"><span className="admin-call-id">{call.code || call.id}</span></td>
-                                <td className="admin-td">
-                                  <a href="#inspect" className="admin-company-link" onClick={(e) => { e.preventDefault(); setInspectCall({ companyId: call.company_id, callId: call.id }); }}>{call.company_name}</a>
-                                </td>
-                                <td className="admin-td">
-                                  <div className="admin-type-main">{call.type}</div>
-                                  <div className="admin-type-sub">{call.agent}</div>
-                                </td>
-                                <td className="admin-td"><span className="admin-duration">{call.duration}</span></td>
-                                <td className="admin-td">{call.outcome ? <span className="admin-badge">{call.outcome}</span> : null}</td>
-                                <td className="admin-td" style={{ textAlign: 'right' }}>
-                                  <button type="button" className="admin-action-btn" onClick={() => setInspectCall({ companyId: call.company_id, callId: call.id })}>Inspect</button>
-                                </td>
-                              </>
-                            )}
+                            <td className="admin-td"><span className="admin-call-id">{call.id}</span></td>
+                            <td className="admin-td">
+                              {call.kind === 'call' ? (
+                                <a href="#inspect" className="admin-company-link" onClick={(e) => { e.preventDefault(); setInspectCall({ companyId: call.company_id, callId: call.id }); }}>{call.company_name}</a>
+                              ) : (
+                                <span>{call.company_name}</span>
+                              )}
+                            </td>
+                            <td className="admin-td">{call.direction}</td>
+                            <td className="admin-td">{call.channel}</td>
+                            <td className="admin-td"><span className="admin-duration">{formatDuration(call.duration_seconds)}</span></td>
+                            <td className="admin-td">{call.outcome ? <span className={`admin-badge ${outcomeBadgeClass(call.outcome.code)}`}>{call.outcome.label}</span> : null}</td>
+                            <td className="admin-td" style={{ textAlign: 'right' }}>
+                              {call.kind === 'call' ? (
+                                <button type="button" className="admin-action-btn" onClick={() => setInspectCall({ companyId: call.company_id, callId: call.id })}>Inspect</button>
+                              ) : null}
+                            </td>
                           </tr>
                         ))
                       )}
@@ -217,42 +239,31 @@ export default function CallsNumbers() {
                   <table className="admin-table">
                     <thead>
                       <tr>
-                        <th className="admin-th" style={{ width: 200 }}>PHONE NUMBER</th>
+                        <th className="admin-th" style={{ width: 160 }}>PHONE NUMBER</th>
                         <th className="admin-th" style={{ width: 220 }}>COMPANY</th>
-                        <th className="admin-th" style={{ width: 180 }}>ASSIGNED AGENT</th>
-                        <th className="admin-th" style={{ width: 160 }}>TYPE</th>
-                        <th className="admin-th" style={{ width: 120 }}>STATUS</th>
+                        <th className="admin-th" style={{ width: 100 }}>COUNTRY</th>
+                        <th className="admin-th" style={{ width: 140 }}>CONNECTION</th>
+                        <th className="admin-th" style={{ width: 120 }}>ROUTING</th>
+                        <th className="admin-th" style={{ width: 110 }}>STATUS</th>
                       </tr>
                     </thead>
                     <tbody>
                       {numberItems.length === 0 ? (
-                        <tr><td colSpan={5} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No phone numbers found.</td></tr>
+                        <tr><td colSpan={6} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No phone numbers found.</td></tr>
                       ) : (
                         numberItems.map((n) => (
-                          <tr key={n.id}>
-                            {n.error ? (
-                              <td className="admin-td" colSpan={5} style={{ color: '#b91c1c' }}>{n.number || n.id}: {n.error}</td>
-                            ) : (
-                              <>
-                                <td className="admin-td" style={{ fontWeight: 600, color: '#0f172a' }}>{n.number}</td>
-                                <td className="admin-td"><span style={{ color: '#0284c7', fontWeight: 500 }}>{n.company_name}</span></td>
-                                <td className="admin-td" style={{ color: '#334155' }}>{n.assigned_agent}</td>
-                                <td className="admin-td" style={{ color: '#64748b' }}>{n.type}</td>
-                                <td className="admin-td">{n.status ? <span className="admin-badge">{n.status}</span> : null}</td>
-                              </>
-                            )}
+                          <tr key={n.phone_number}>
+                            <td className="admin-td" style={{ fontWeight: 600, color: '#0f172a' }}>{n.phone_number}</td>
+                            <td className="admin-td"><span style={{ color: '#0284c7', fontWeight: 500 }}>{n.company_name}</span></td>
+                            <td className="admin-td" style={{ color: '#334155' }}>{n.country}</td>
+                            <td className="admin-td" style={{ color: '#64748b' }}>{n.connection}</td>
+                            <td className="admin-td" style={{ color: '#64748b' }}>{n.routing}</td>
+                            <td className="admin-td">{n.status ? <span className="admin-badge">{n.status}</span> : null}</td>
                           </tr>
                         ))
                       )}
                     </tbody>
                   </table>
-                </div>
-              ) : null}
-              {numbers.status === 'ready' && numberTotal > PAGE_SIZE ? (
-                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
-                  <span className="muted small">{numbersOffset + 1}–{Math.min(numbersOffset + PAGE_SIZE, numberTotal)} of {numberTotal}</span>
-                  <button type="button" className="admin-action-btn" disabled={numbersOffset === 0} onClick={() => setNumbersOffset(Math.max(0, numbersOffset - PAGE_SIZE))}>Prev</button>
-                  <button type="button" className="admin-action-btn" disabled={numbersOffset + PAGE_SIZE >= numberTotal} onClick={() => setNumbersOffset(numbersOffset + PAGE_SIZE)}>Next</button>
                 </div>
               ) : null}
             </div>

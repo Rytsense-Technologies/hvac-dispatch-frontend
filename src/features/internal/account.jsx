@@ -165,6 +165,7 @@ function TwoFactorCard({ staff, onChanged }) {
 
 function SessionsCard() {
   const [state, setState] = useState({ status: 'loading' });
+  const [actionError, setActionError] = useState('');
 
   const load = async () => {
     setState({ status: 'loading' });
@@ -175,16 +176,30 @@ function SessionsCard() {
   };
   useEffect(() => { load(); }, []);
 
+  const revokeOthers = async () => {
+    setActionError('');
+    try {
+      const out = await internalApi('/auth/sessions/revoke-others', { method: 'POST' });
+      alert(`${out.ended} session${out.ended === 1 ? '' : 's'} ended.`);
+      load();
+    } catch (error) { setActionError(error.message); }
+  };
+
+  const endSession = async (id) => {
+    setActionError('');
+    try {
+      await internalApi(`/auth/sessions/${id}`, { method: 'DELETE' });
+      load();
+    } catch (error) { setActionError(error.message); }
+  };
+
   return (
     <section className="card stack">
       <div className="between">
         <h2>My sessions</h2>
-        <button
-          type="button"
-          className="btn btn--outline"
-          onClick={async () => { const out = await internalApi('/auth/sessions/revoke-others', { method: 'POST' }); alert(`${out.ended} session${out.ended === 1 ? '' : 's'} ended.`); load(); }}
-        >Sign out all other sessions</button>
+        <button type="button" className="btn btn--outline" onClick={revokeOthers}>Sign out all other sessions</button>
       </div>
+      {actionError ? <p className="note-line" role="alert">{actionError}</p> : null}
       {state.status === 'loading' ? <p className="muted">Loading…</p> : null}
       {state.status === 'error' ? <p className="note-line" role="alert">{state.error.message}</p> : null}
       {state.status === 'ready' ? (
@@ -199,7 +214,7 @@ function SessionsCard() {
                 <button
                   type="button"
                   className="btn btn--outline btn--small"
-                  onClick={async () => { await internalApi(`/auth/sessions/${s.id}`, { method: 'DELETE' }); load(); }}
+                  onClick={() => endSession(s.id)}
                 >End</button>
               ) : null}
             </div>

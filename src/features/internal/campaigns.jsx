@@ -1,21 +1,10 @@
 // Super-admin (Internal Control) Campaigns - wired to the real /internal/v1/campaigns API.
-// View-only: no actions are specified for this screen.
+// View-only: no actions are specified for this screen. Not paged - GET /campaigns has no offset.
 import { useEffect, useState } from 'react';
 import { Dialog, Button } from '../../components/index.js';
 import AdminTopBar from './adminTopBar.jsx';
 import { internalApi } from '../../lib/internalApi.js';
 import { canInternal } from '../../app/internalSession.js';
-
-const PAGE_SIZE = 20;
-
-// The API's exact campaign/company shape isn't specified beyond {items, total}; these helpers
-// read whichever of the common shapes (string, {id,name}, {id,label}) a field comes back as.
-function displayOf(value) {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'string' || typeof value === 'number') return String(value);
-  if (typeof value === 'object') return value.name || value.label || value.title || value.id || null;
-  return null;
-}
 
 function prettifyKey(key) {
   return key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -32,7 +21,7 @@ function FieldList({ obj, skip = [] }) {
         <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
           <span style={{ fontSize: '0.78rem', color: '#64748b', flexShrink: 0 }}>{prettifyKey(k)}</span>
           <span style={{ fontSize: '0.85rem', color: '#0f172a', textAlign: 'right' }}>
-            {typeof v === 'object' ? (displayOf(v) ?? JSON.stringify(v)) : String(v)}
+            {typeof v === 'object' ? JSON.stringify(v) : String(v)}
           </span>
         </div>
       ))}
@@ -55,7 +44,7 @@ function CampaignDetail({ companyId, campaignId, onClose }) {
   const camp = state.status === 'ready' ? state.data : null;
 
   return (
-    <Dialog title={camp ? `Campaign · ${displayOf(camp.name) || displayOf(camp) || campaignId}` : 'Campaign'} onClose={onClose}>
+    <Dialog title={camp ? `Campaign · ${camp.name || campaignId}` : 'Campaign'} onClose={onClose}>
       {state.status === 'loading' ? <p className="muted">Loading…</p> : null}
       {state.status === 'error' ? (
         <div className="stack">
@@ -65,7 +54,7 @@ function CampaignDetail({ companyId, campaignId, onClose }) {
       ) : null}
       {camp ? (
         <div className="stack">
-          <FieldList obj={camp} skip={['id']} />
+          <FieldList obj={camp} skip={['id', 'company_id']} />
           <div className="right" style={{ borderTop: '1px solid #f1f5f9', paddingTop: 14 }}>
             <Button className="btn btn--outline btn--small" onClick={onClose}>Close</Button>
           </div>
@@ -79,7 +68,6 @@ export default function InternalCampaigns() {
   const canRead = canInternal('campaigns.read');
   const [companies, setCompanies] = useState([]);
   const [companyScope, setCompanyScope] = useState('all');
-  const [offset, setOffset] = useState(0);
   const [list, setList] = useState({ status: 'loading' });
   const [selected, setSelected] = useState(null); // {companyId, campaignId}
 
@@ -90,12 +78,12 @@ export default function InternalCampaigns() {
 
   const load = () => {
     setList((s) => ({ ...s, status: 'loading' }));
-    internalApi('/campaigns', { params: { company: companyScope === 'all' ? undefined : companyScope, limit: PAGE_SIZE, offset } })
+    internalApi('/campaigns', { params: { company: companyScope === 'all' ? undefined : companyScope } })
       .then((data) => setList({ status: 'ready', data }))
       .catch((error) => setList({ status: 'error', error }));
   };
 
-  useEffect(() => { if (canRead) load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, companyScope, offset]);
+  useEffect(() => { if (canRead) load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, companyScope]);
 
   if (!canRead) {
     return (
@@ -109,7 +97,6 @@ export default function InternalCampaigns() {
   }
 
   const items = list.status === 'ready' ? (list.data.items || []) : [];
-  const total = list.status === 'ready' ? (list.data.total ?? items.length) : 0;
 
   return (
     <div className="admin-overview-container">
@@ -118,12 +105,12 @@ export default function InternalCampaigns() {
       <div className="admin-filters-bar">
         <div className="admin-filter-group">
           <label className="admin-filter-label">Company scope</label>
-          <select className="admin-select" value={companyScope} onChange={(e) => { setOffset(0); setCompanyScope(e.target.value); }}>
+          <select className="admin-select" value={companyScope} onChange={(e) => setCompanyScope(e.target.value)}>
             <option value="all">All companies</option>
             {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </div>
-        <button type="button" className="admin-reset-btn" onClick={() => { setCompanyScope('all'); setOffset(0); }}>Reset filters</button>
+        <button type="button" className="admin-reset-btn" onClick={() => setCompanyScope('all')}>Reset filters</button>
       </div>
 
       <div className="admin-header-area">
@@ -159,43 +146,28 @@ export default function InternalCampaigns() {
                   <tr><td colSpan={4} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No campaigns found for the selected company scope.</td></tr>
                 ) : (
                   items.map((camp) => (
-                    camp.error ? (
-                      <tr key={camp.id}>
-                        <td className="admin-td">{camp.name || camp.id}</td>
-                        <td className="admin-td" colSpan={3} style={{ color: '#b91c1c' }}>{camp.error}</td>
-                      </tr>
-                    ) : (
-                      <tr key={camp.id}>
-                        <td className="admin-td">
-                          <a href="#inspect" style={{ color: '#0f172a', fontWeight: 500, textDecoration: 'none' }} onClick={(e) => { e.preventDefault(); setSelected({ companyId: camp.company?.id || camp.company, campaignId: camp.id }); }}>
-                            {displayOf(camp.name) || displayOf(camp) || camp.id}
+                    <tr key={camp.id}>
+                      <td className="admin-td">
+                        <a href="#inspect" style={{ color: '#0f172a', fontWeight: 500, textDecoration: 'none' }} onClick={(e) => { e.preventDefault(); setSelected({ companyId: camp.company_id, campaignId: camp.id }); }}>
+                          {camp.name || camp.id}
+                        </a>
+                      </td>
+                      <td className="admin-td">
+                        {camp.company_name ? (
+                          <a href="#company" className="admin-company-link" onClick={(e) => { e.preventDefault(); setSelected({ companyId: camp.company_id, campaignId: camp.id }); }}>
+                            {camp.company_name}
                           </a>
-                        </td>
-                        <td className="admin-td">
-                          {displayOf(camp.company) ? (
-                            <a href="#company" className="admin-company-link" onClick={(e) => { e.preventDefault(); setSelected({ companyId: camp.company?.id || camp.company, campaignId: camp.id }); }}>
-                              {displayOf(camp.company)}
-                            </a>
-                          ) : null}
-                        </td>
-                        <td className="admin-td">{camp.status ? <span className="admin-badge">{camp.status}</span> : null}</td>
-                        <td className="admin-td" style={{ textAlign: 'right' }}>
-                          <button type="button" className="admin-action-btn" onClick={() => setSelected({ companyId: camp.company?.id || camp.company, campaignId: camp.id })}>Inspect</button>
-                        </td>
-                      </tr>
-                    )
+                        ) : null}
+                      </td>
+                      <td className="admin-td">{camp.status ? <span className="admin-badge">{camp.status}</span> : null}</td>
+                      <td className="admin-td" style={{ textAlign: 'right' }}>
+                        <button type="button" className="admin-action-btn" onClick={() => setSelected({ companyId: camp.company_id, campaignId: camp.id })}>Inspect</button>
+                      </td>
+                    </tr>
                   ))
                 )}
               </tbody>
             </table>
-          </div>
-        ) : null}
-
-        {list.status === 'ready' && total > PAGE_SIZE ? (
-          <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
-            <span className="muted small">{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</span>
-            <button type="button" className="admin-action-btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Prev</button>
-            <button type="button" className="admin-action-btn" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</button>
           </div>
         ) : null}
       </div>

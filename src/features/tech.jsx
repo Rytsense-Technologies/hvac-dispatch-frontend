@@ -38,6 +38,19 @@ function actionLabel(action) {
   return ACTION_LABELS[code] || String(code).replaceAll('_', ' ');
 }
 
+// Which before/after-photo step this action is, if any - read from the actual progress event the
+// action's own request carries (action.request.body.event), falling back to the action's id. Never
+// compare actionCode()'s own code/label guess against 'in_progress'/'completed' - those aren't ids.
+function photoStepKind(action) {
+  const event = action?.request?.body?.event;
+  if (event === 'in_progress') return 'before';
+  if (event === 'completed') return 'after';
+  const id = action?.id;
+  if (id === 'start_work') return 'before';
+  if (id === 'complete') return 'after';
+  return null;
+}
+
 function jobWindowText(job) {
   if (job.when) return job.when;
   if (job.window_start && job.window_end) return `${formatDateTime(job.window_start)} – ${formatTime(job.window_end)}`;
@@ -116,9 +129,17 @@ export default function TechPortal() {
   const [uploadCaption, setUploadCaption] = useState('');
   const [photoReasonFor, setPhotoReasonFor] = useState(null);
   const [photoReasonText, setPhotoReasonText] = useState('');
+  const [pendingPhotoCount, setPendingPhotoCount] = useState(0);
   const fileInputRef = useRef(null);
+  // Which kind the file picker was opened for - set only while the picker is open, so a cancelled
+  // picker (no 'change' event, or one with no file) never leaves uploadingKind stuck on 'Uploading…'.
+  const chosenKindRef = useRef(null);
+  // Set when "Take a before/after photo" opens the picker for a gated step, so a successful upload
+  // (immediate, or later via the offline queue) can go on to send that same step automatically.
+  const pendingStepActionRef = useRef(null);
   // Offline uploads kept in memory only (lost on reload); flushed once the browser reports 'online'.
   const pendingUploadsRef = useRef([]);
+  const syncPendingPhotoCount = () => setPendingPhotoCount(pendingUploadsRef.current.length);
 
   const [contactOpen, setContactOpen] = useState(false);
   const [officeMsg, setOfficeMsg] = useState('');
@@ -254,47 +275,71 @@ export default function TechPortal() {
     setAddressInput('');
     setPhotoReasonFor(null);
     setPhotoReasonText('');
+    setUploadingKind(null);
+    chosenKindRef.current = null;
+    pendingStepActionRef.current = null;
   };
 
-  const uploadPhoto = async (jobId, kind, file, caption) => {
+  // Returns true only on an immediate, successful upload - never for an offline-queued or failed one -
+  // so a caller can tell whether it's safe to go on and send a photo-gated step right away.
+  const uploadPhoto = async (jobId, kind, file, caption, stepAction) => {
     setUploadingKind(kind);
     try {
       await api(`/v1/tech/jobs/${jobId}/photos`, { method: 'POST', params: { kind, caption: caption || undefined }, body: file });
       toast('Photo added.');
       if (jobId === activeJobId) await fetchJobPhotos(jobId);
+      return true;
     } catch (error) {
       if (error.status === 0) {
-        pendingUploadsRef.current.push({ jobId, kind, file, caption });
+        pendingUploadsRef.current.push({ jobId, kind, file, caption, stepAction });
+        syncPendingPhotoCount();
         toast('Offline - this photo will upload once you are back online.', 'bad');
       } else {
         toast(error.message, 'bad');
       }
+      return false;
     } finally {
       setUploadingKind(null);
     }
   };
 
+  // Only records which kind the picker is for; uploadingKind itself is set later, inside
+  // onPhotoFileChosen, only once a file has actually been picked - so cancelling the native file
+  // picker (no file chosen) never leaves a button stuck on "Uploading…".
   const chooseFileFor = (kind) => {
-    setUploadingKind(kind);
+    chosenKindRef.current = kind;
     fileInputRef.current?.click();
+  };
+
+  // Opens the picker for a photo-gated step's button ("Take a before/after photo"): the photo goes
+  // up first, and only once that upload actually succeeds is the gated step itself sent.
+  const chooseFileForStep = (action, kind) => {
+    pendingStepActionRef.current = { kind, action };
+    chooseFileFor(kind);
   };
 
   const onPhotoFileChosen = async (e) => {
     const file = e.target.files[0];
     e.target.value = '';
-    const kind = uploadingKind;
-    if (!file || !activeJobId || !kind) { setUploadingKind(null); return; }
+    const kind = chosenKindRef.current;
+    chosenKindRef.current = null;
+    if (!file || !activeJobId || !kind) return;
     if (file.size > MAX_PHOTO_BYTES) {
       toast('That photo is larger than 8 MB.', 'bad');
-      setUploadingKind(null);
       return;
     }
     const caption = uploadCaption.trim();
-    await uploadPhoto(activeJobId, kind, file, caption);
+    const pending = pendingStepActionRef.current && pendingStepActionRef.current.kind === kind
+      ? pendingStepActionRef.current.action
+      : null;
+    pendingStepActionRef.current = null;
+    const ok = await uploadPhoto(activeJobId, kind, file, caption, pending || undefined);
     setUploadCaption('');
+    if (pending && ok) await handleAction(pending);
   };
 
   const removePhoto = async (photoId) => {
+    if (!window.confirm('Delete this photo?')) return;
     try {
       await api(`/v1/tech/photos/${photoId}`, { method: 'DELETE' });
       toast('Photo removed.');
@@ -311,9 +356,18 @@ export default function TechPortal() {
         try {
           await api(`/v1/tech/jobs/${item.jobId}/photos`, { method: 'POST', params: { kind: item.kind, caption: item.caption || undefined }, body: item.file });
           pendingUploadsRef.current.shift();
-          if (item.jobId === activeJobId) fetchJobPhotos(item.jobId);
-        } catch {
-          break; // still offline; try again on the next 'online' event
+          syncPendingPhotoCount();
+          if (item.jobId === activeJobId) {
+            fetchJobPhotos(item.jobId);
+            if (item.stepAction) handleAction(item.stepAction);
+          }
+        } catch (error) {
+          if (error.status === 0) break; // still offline; try again on the next 'online' event
+          // Any other failure (409, 413, 415...) is this one photo's problem, not everyone else's
+          // waiting behind it - drop it and keep going, with its own message shown.
+          pendingUploadsRef.current.shift();
+          syncPendingPhotoCount();
+          toast(error.message, 'bad');
         }
       }
     };
@@ -358,9 +412,12 @@ export default function TechPortal() {
       await fetchJobDetail(activeJobId);
       loadToday();
     } catch (error) {
-      // A step that needs a before/after photo answers 409 without one; offer the reason box instead
-      // of only toasting, since the person may not be able to take a photo at all.
-      if (error.status === 409 && (code === 'in_progress' || code === 'completed')) setPhotoReasonFor(code);
+      // A step that needs a before/after photo answers 409 without one, with a message that says so;
+      // offer the reason box only for that case, since a 409 for another reason (a held job, say)
+      // should just show its own message.
+      if (error.status === 409 && photoStepKind(action) != null && /photo/i.test(error.message)) {
+        setPhotoReasonFor(code);
+      }
       toast(error.message, 'bad');
     } finally {
       setActionBusy(null);
@@ -804,6 +861,12 @@ export default function TechPortal() {
                     ))}
                   </div>
 
+                  {pendingPhotoCount > 0 ? (
+                    <p className="muted small" style={{ margin: '0 0 8px 0' }}>
+                      {pendingPhotoCount} photo{pendingPhotoCount === 1 ? '' : 's'} waiting to upload
+                    </p>
+                  ) : null}
+
                   {jobPhotos.status === 'loading' ? <Spinner /> : null}
                   {jobPhotos.status === 'error' ? <Note tone="bad" text={jobPhotos.error.message} /> : null}
                   {jobPhotos.status === 'ready' && !jobPhotos.photos.length ? (
@@ -863,19 +926,23 @@ export default function TechPortal() {
                   {(jobDetail.data.actions || []).map((action) => {
                     const code = actionCode(action);
                     const blocked = action?.allowed === false;
-                    const hasBefore = jobPhotos.status === 'ready' && jobPhotos.photos.some((p) => p.kind === 'before');
-                    const hasAfter = jobPhotos.status === 'ready' && jobPhotos.photos.some((p) => p.kind === 'after');
-                    const needsPhoto = session.photosRequired
-                      && ((code === 'in_progress' && !hasBefore) || (code === 'completed' && !hasAfter));
+                    // While the photo list is still loading, whether a before/after photo exists is
+                    // unknown - don't guess "Take a photo" from an empty list that just hasn't loaded yet.
+                    const photosLoaded = jobPhotos.status === 'ready';
+                    const hasBefore = photosLoaded && jobPhotos.photos.some((p) => p.kind === 'before');
+                    const hasAfter = photosLoaded && jobPhotos.photos.some((p) => p.kind === 'after');
+                    const photoKind = photoStepKind(action);
+                    const needsPhoto = photosLoaded && session.photosRequired && photoKind != null
+                      && ((photoKind === 'before' && !hasBefore) || (photoKind === 'after' && !hasAfter));
                     const label = needsPhoto
-                      ? (code === 'in_progress' ? 'Take a before photo' : 'Take an after photo')
+                      ? (photoKind === 'before' ? 'Take a before photo' : 'Take an after photo')
                       : actionLabel(action);
                     return (
                       <div key={code} className="tech-action-wrap">
                         <Button
-                          className={`btn btn--small ${code === 'completed' ? 'btn--primary' : 'btn--secondary'}`}
+                          className={`btn btn--small ${photoKind === 'after' ? 'btn--primary' : 'btn--secondary'}`}
                           disabled={actionBusy !== null || blocked}
-                          onClick={() => handleAction(action)}
+                          onClick={() => (needsPhoto ? chooseFileForStep(action, photoKind) : handleAction(action))}
                         >
                           {actionBusy === code ? 'Saving…' : label}
                         </Button>

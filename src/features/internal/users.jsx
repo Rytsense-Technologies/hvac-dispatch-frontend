@@ -114,7 +114,7 @@ export default function UsersAccess() {
             <input
               type="text"
               className="admin-search-input"
-              placeholder="Name or company"
+              placeholder="Name or email"
               value={q}
               onChange={(e) => { setOffset(0); setQ(e.target.value); }}
             />
@@ -153,7 +153,7 @@ export default function UsersAccess() {
                           <a href="#inspect" style={{ color: '#0f172a', fontWeight: 500, textDecoration: 'none' }} onClick={(e) => { e.preventDefault(); setInspectUser(u); }}>{u.name}</a>
                         )}
                       </td>
-                      <td className="admin-td" style={{ color: '#334155' }}>{u.company}</td>
+                      <td className="admin-td" style={{ color: '#334155' }}>{u.company_name}</td>
                       <td className="admin-td" style={{ color: '#334155', textTransform: 'capitalize' }}>{u.role}</td>
                       <td className="admin-td">
                         {u.status === 'active' ? <span className="admin-badge admin-badge--active">Active</span> : null}
@@ -203,7 +203,7 @@ export default function UsersAccess() {
 
             <div style={{ marginBottom: 12 }}>
               <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Company Workspace</span>
-              <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#0284c7', marginTop: 2 }}>{inspectUser.company}</div>
+              <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#0284c7', marginTop: 2 }}>{inspectUser.company_name}</div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>

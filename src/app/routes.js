@@ -51,6 +51,7 @@ export const SECTIONS = [
   { id: 'internal-audit-log', label: 'Audit log', internal: true, hideNav: true, view: lazy(() => import('../features/internal/auditLog.jsx')) },
   { id: 'internal-access', label: 'Internal access', internal: true, hideNav: true, view: lazy(() => import('../features/internal/access.jsx')) },
   { id: 'internal-account', label: 'My account', internal: true, hideNav: true, view: lazy(() => import('../features/internal/account.jsx')) },
+  { id: 'internal-not-found', label: 'Not found', internal: true, hideNav: true, view: lazy(() => import('../features/internal/notFound.jsx')) },
 ];
 
 /**
@@ -157,6 +158,7 @@ export function sectionIdFromPath(pathname = typeof location !== 'undefined' ? l
   const path = String(pathname).replace(/^\/+|\/+$/g, '');
   if (PATH_ALIASES[path] !== undefined) return PATH_ALIASES[path];
   const first = path.split('/')[0];
+  if (first === 'internal') return 'internal-not-found';
   return first || 'overview';
 }
 

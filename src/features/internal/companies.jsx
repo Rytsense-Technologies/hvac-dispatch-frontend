@@ -1,6 +1,4 @@
-// Super-admin (Internal Control) Companies - wired to the real /internal/v1/companies API.
-// Styling matches the earlier reference design (media_1795001877334_58fd9b75.png &
-// media_1795001892947_eef2cd19.png); the data underneath is now real, not sample rows.
+
 import { useEffect, useState } from 'react';
 import { Dialog, Button, toast } from '../../components/index.js';
 import AdminTopBar from './adminTopBar.jsx';
@@ -425,20 +423,24 @@ function ReactivateDialog({ company, onClose, onDone }) {
   );
 }
 
+function stateOptionsForPlan(plan) {
+  return plan === 'free' ? ['trial', 'cancelled'] : ['active', 'past_due', 'cancelled'];
+}
+
 function ChangePlanDialog({ company, onClose, onDone }) {
-  const [plan, setPlan] = useState(company.plan?.code || company.plan?.plan || 'free');
-  const [state, setState] = useState(company.plan?.state || 'active');
+  const [plan, setPlan] = useState(company.plan?.id || 'free');
+  const [state, setState] = useState(company.plan?.state || stateOptionsForPlan(company.plan?.id || 'free')[0]);
   const [startedAt, setStartedAt] = useState('');
   const [trialEndsAt, setTrialEndsAt] = useState('');
   const [note, setNote] = useState('');
   const [calls, setCalls] = useState('');
-  const [monthlyMinor, setMonthlyMinor] = useState('');
-  const [extraCallMinor, setExtraCallMinor] = useState('');
+  const [monthlyPrice, setMonthlyPrice] = useState('');
+  const [extraCallPrice, setExtraCallPrice] = useState('');
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const stateOptions = plan === 'free' ? ['trial', 'active', 'past_due', 'cancelled'] : ['active', 'past_due', 'cancelled'];
+  const stateOptions = stateOptionsForPlan(plan);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -450,9 +452,11 @@ function ChangePlanDialog({ company, onClose, onDone }) {
       if (trialEndsAt) body.trial_ends_at = trialEndsAt;
       if (note.trim()) body.note = note.trim();
       if (plan === 'enterprise') {
-        if (calls !== '') body.calls = Number(calls);
-        if (monthlyMinor !== '') body.monthly_minor = Number(monthlyMinor);
-        if (extraCallMinor !== '') body.extra_call_minor = Number(extraCallMinor);
+        const limits = {};
+        if (calls !== '') limits.calls = Number(calls);
+        if (monthlyPrice !== '') limits.monthly_minor = Math.round(Number(monthlyPrice) * 100);
+        if (extraCallPrice !== '') limits.extra_call_minor = Math.round(Number(extraCallPrice) * 100);
+        if (Object.keys(limits).length) body.limits = limits;
       }
       await internalApi(`/companies/${company.id}/plan`, { method: 'PUT', body });
       onClose(); onDone();
@@ -466,7 +470,17 @@ function ChangePlanDialog({ company, onClose, onDone }) {
       <form onSubmit={submit} className="stack">
         <div className="field">
           <label htmlFor="cpPlan">Plan</label>
-          <select id="cpPlan" className="admin-select" value={plan} onChange={(e) => { setPlan(e.target.value); setState(e.target.value === 'free' ? 'trial' : 'active'); }}>
+          <select
+            id="cpPlan"
+            className="admin-select"
+            value={plan}
+            onChange={(e) => {
+              const next = e.target.value;
+              setPlan(next);
+              const opts = stateOptionsForPlan(next);
+              if (!opts.includes(state)) setState(opts[0]);
+            }}
+          >
             <option value="free">Free</option>
             <option value="starter">Starter</option>
             <option value="pro">Pro</option>
@@ -486,8 +500,8 @@ function ChangePlanDialog({ company, onClose, onDone }) {
           <div className="stack" style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
             <strong style={{ fontSize: '0.85rem' }}>Enterprise limits</strong>
             <div className="field"><label htmlFor="cpCalls">Calls</label><input id="cpCalls" type="number" min="0" value={calls} onChange={(e) => setCalls(e.target.value)} /></div>
-            <div className="field"><label htmlFor="cpMinutes">Monthly minutes (minor)</label><input id="cpMinutes" type="number" min="0" value={monthlyMinor} onChange={(e) => setMonthlyMinor(e.target.value)} /></div>
-            <div className="field"><label htmlFor="cpExtra">Extra call (minor)</label><input id="cpExtra" type="number" min="0" value={extraCallMinor} onChange={(e) => setExtraCallMinor(e.target.value)} /></div>
+            <div className="field"><label htmlFor="cpMinutes">Monthly price ($)</label><input id="cpMinutes" type="number" min="0" step="0.01" value={monthlyPrice} onChange={(e) => setMonthlyPrice(e.target.value)} /></div>
+            <div className="field"><label htmlFor="cpExtra">Price per extra call ($)</label><input id="cpExtra" type="number" min="0" step="0.01" value={extraCallPrice} onChange={(e) => setExtraCallPrice(e.target.value)} /></div>
           </div>
         ) : null}
         <div className="field">
@@ -510,6 +524,10 @@ function SeatLimitDialog({ company, onClose, onDone }) {
   const submit = async (e) => {
     e.preventDefault();
     setError('');
+    if (seats !== '' && Number(seats) < 1) {
+      setError('Seats must be at least 1.');
+      return;
+    }
     setBusy(true);
     try {
       await internalApi(`/companies/${company.id}/seats`, { method: 'PUT', body: { seats: seats === '' ? null : Number(seats), reason: reason.trim() } });
@@ -524,7 +542,7 @@ function SeatLimitDialog({ company, onClose, onDone }) {
       <form onSubmit={submit} className="stack">
         <div className="field">
           <label htmlFor="slSeats">Seats</label>
-          <input id="slSeats" type="number" min="0" placeholder="No limit of its own" value={seats} onChange={(e) => setSeats(e.target.value)} />
+          <input id="slSeats" type="number" min={1} placeholder="No limit of its own" value={seats} onChange={(e) => setSeats(e.target.value)} />
         </div>
         <p className="muted small" style={{ margin: 0 }}>Leave empty to remove the company's own limit, so its plan's limit applies.</p>
         <div className="field">
@@ -666,64 +684,111 @@ function SignupsList() {
 
   useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [days]);
 
-  const items = list.status === 'ready' ? (list.data.items || list.data.signups || []) : [];
+  const newCompanies = list.status === 'ready' ? (list.data.new_companies || []) : [];
+  const pending = list.status === 'ready' ? (list.data.pending_confirmation || []) : [];
 
   return (
-    <div className="admin-card">
-      <div className="admin-card-head" style={{ marginBottom: 12 }}>
-        <h2 className="admin-card-title">Sign-ups</h2>
-        <div className="admin-filter-group">
-          <label className="admin-filter-label">Period</label>
-          <select className="admin-select" value={days} onChange={(e) => setDays(Number(e.target.value))}>
-            <option value={7}>Last 7 days</option>
-            <option value={14}>Last 14 days</option>
-            <option value={30}>Last 30 days</option>
-          </select>
+    <div className="stack">
+      <div className="admin-card">
+        <div className="admin-card-head" style={{ marginBottom: 12 }}>
+          <h2 className="admin-card-title">New companies</h2>
+          <div className="admin-filter-group">
+            <label className="admin-filter-label">Period</label>
+            <select className="admin-select" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+              <option value={7}>Last 7 days</option>
+              <option value={14}>Last 14 days</option>
+              <option value={30}>Last 30 days</option>
+            </select>
+          </div>
         </div>
+
+        {list.status === 'loading' ? <p className="muted" style={{ padding: '24px 14px' }}>Loading…</p> : null}
+        {list.status === 'error' ? (
+          <div className="stack" style={{ padding: '24px 14px' }}>
+            <p className="note-line" role="alert">{list.error.message}</p>
+            <Button className="btn btn--outline btn--small" onClick={load}>Retry</Button>
+          </div>
+        ) : null}
+
+        {list.status === 'ready' ? (
+          newCompanies.length === 0 ? (
+            <p className="muted" style={{ padding: '24px 14px' }}>No new companies in this period.</p>
+          ) : (
+            <div className="admin-table-wrap">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th className="admin-th">COMPANY</th>
+                    <th className="admin-th">PLAN</th>
+                    <th className="admin-th">CONTACT</th>
+                    <th className="admin-th">SIGNED UP</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {newCompanies.map((s, i) => (
+                    <tr key={`${s.name}-${i}`}>
+                      <td className="admin-td" style={{ fontWeight: 500, color: '#0f172a' }}>{s.name}</td>
+                      <td className="admin-td" style={{ color: '#334155' }}>{s.plan ? s.plan.label : '—'}</td>
+                      <td className="admin-td" style={{ color: '#334155' }}>
+                        {s.contact ? `${s.contact.name}${s.contact.email ? ` · ${s.contact.email}` : ''}` : '—'}
+                      </td>
+                      <td className="admin-td" style={{ color: '#334155' }}>{s.created_at ? new Date(s.created_at).toLocaleString() : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : null}
       </div>
 
-      {list.status === 'loading' ? <p className="muted" style={{ padding: '24px 14px' }}>Loading…</p> : null}
-      {list.status === 'error' ? (
-        <div className="stack" style={{ padding: '24px 14px' }}>
-          <p className="note-line" role="alert">{list.error.message}</p>
-          <Button className="btn btn--outline btn--small" onClick={load}>Retry</Button>
+      <div className="admin-card">
+        <div className="admin-card-head" style={{ marginBottom: 12 }}>
+          <h2 className="admin-card-title">Pending confirmation</h2>
         </div>
-      ) : null}
 
-      {list.status === 'ready' ? (
-        items.length === 0 ? (
-          <p className="muted" style={{ padding: '24px 14px' }}>No sign-ups in this period.</p>
-        ) : (
-          <div className="admin-table-wrap">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th className="admin-th">COMPANY</th>
-                  <th className="admin-th">ADMIN</th>
-                  <th className="admin-th">SIGNED UP</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((s) => (
-                  <tr key={s.id}>
-                    <td className="admin-td">
-                      {s.error ? <span style={{ color: '#b91c1c' }}>{s.name || s.id} · {s.error}</span> : <span style={{ fontWeight: 500, color: '#0f172a' }}>{s.company_name || s.name}</span>}
-                    </td>
-                    <td className="admin-td" style={{ color: '#334155' }}>{s.admin_name ? `${s.admin_name}${s.admin_email ? ` · ${s.admin_email}` : ''}` : (s.admin_email || '')}</td>
-                    <td className="admin-td" style={{ color: '#334155' }}>{s.created_at ? new Date(s.created_at).toLocaleString() : ''}</td>
+        {list.status === 'ready' ? (
+          pending.length === 0 ? (
+            <p className="muted" style={{ padding: '24px 14px' }}>Nothing is waiting on confirmation.</p>
+          ) : (
+            <div className="admin-table-wrap">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th className="admin-th">COMPANY</th>
+                    <th className="admin-th">CONTACT</th>
+                    <th className="admin-th">REQUESTED</th>
+                    <th className="admin-th">EXPIRES</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )
-      ) : null}
+                </thead>
+                <tbody>
+                  {pending.map((p, i) => (
+                    <tr key={`${p.company_name}-${i}`}>
+                      <td className="admin-td" style={{ fontWeight: 500, color: '#0f172a' }}>{p.company_name}</td>
+                      <td className="admin-td" style={{ color: '#334155' }}>{p.contact_name}{p.email ? ` · ${p.email}` : ''}</td>
+                      <td className="admin-td" style={{ color: '#334155' }}>{p.requested_at ? new Date(p.requested_at).toLocaleString() : ''}</td>
+                      <td className="admin-td">
+                        {p.expired ? (
+                          <span className="admin-badge" style={{ background: '#fee2e2', color: '#b91c1c' }}>Expired</span>
+                        ) : (
+                          <span style={{ color: '#334155' }}>{p.expires_at ? new Date(p.expires_at).toLocaleString() : ''}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : null}
+      </div>
     </div>
   );
 }
 
 export default function Companies() {
   const [tab, setTab] = useState('companies');
+  const [qInput, setQInput] = useState('');
   const [q, setQ] = useState('');
   const [plan, setPlan] = useState('all');
   const [status, setStatus] = useState('all');
@@ -732,7 +797,30 @@ export default function Companies() {
   const [inspectId, setInspectId] = useState(null);
   const [creating, setCreating] = useState(false);
 
-  if (!canInternal('companies.read')) {
+  const canRead = canInternal('companies.read');
+
+  const load = () => {
+    if (!canRead) return;
+    setList((s) => ({ ...s, status: 'loading' }));
+    internalApi('/companies', { params: { q, plan: plan === 'all' ? undefined : plan, status: status === 'all' ? undefined : status, limit: PAGE_SIZE, offset } })
+      .then((data) => setList({ status: 'ready', data }))
+      .catch((error) => setList({ status: 'error', error }));
+  };
+
+  // Debounce the search box: wait ~300ms after the last keystroke before it affects `q` (and refetches).
+  useEffect(() => {
+    const t = setTimeout(() => { setOffset(0); setQ(qInput); }, 300);
+    return () => clearTimeout(t);
+  }, [qInput]);
+
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, q, plan, status, offset]);
+
+  const resetFilters = () => {
+    setQInput(''); setQ(''); setPlan('all'); setStatus('all'); setOffset(0);
+    toast('Filters reset.');
+  };
+
+  if (!canRead) {
     return (
       <div className="admin-overview-container">
         <AdminTopBar crumb="Companies" />
@@ -740,20 +828,6 @@ export default function Companies() {
       </div>
     );
   }
-
-  const load = () => {
-    setList((s) => ({ ...s, status: 'loading' }));
-    internalApi('/companies', { params: { q, plan: plan === 'all' ? undefined : plan, status: status === 'all' ? undefined : status, limit: PAGE_SIZE, offset } })
-      .then((data) => setList({ status: 'ready', data }))
-      .catch((error) => setList({ status: 'error', error }));
-  };
-
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [q, plan, status, offset]);
-
-  const resetFilters = () => {
-    setQ(''); setPlan('all'); setStatus('all'); setOffset(0);
-    toast('Filters reset.');
-  };
 
   const items = list.status === 'ready' ? (list.data.items || []) : [];
   const total = list.status === 'ready' ? (list.data.total ?? items.length) : 0;
@@ -818,8 +892,8 @@ export default function Companies() {
               type="text"
               className="admin-search-input"
               placeholder="Name, id, or admin"
-              value={q}
-              onChange={(e) => { setOffset(0); setQ(e.target.value); }}
+              value={qInput}
+              onChange={(e) => setQInput(e.target.value)}
             />
           </div>
         </div>

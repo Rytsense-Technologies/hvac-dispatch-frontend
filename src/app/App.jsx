@@ -722,6 +722,7 @@ export default function App() {
 
   const signOut = async () => {
     try { await api('/v1/auth/session', { method: 'DELETE' }); } catch { /* signing out locally is enough */ }
+    session.photosRequired = false;
     leave('You are signed out.');
   };
 

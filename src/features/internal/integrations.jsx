@@ -1,11 +1,10 @@
 // Super-admin (Internal Control) Integrations - wired to the real /internal/v1/integrations API.
+// Not paged - GET /integrations has no offset.
 import { useEffect, useState } from 'react';
 import { Dialog, Button, toast } from '../../components/index.js';
 import AdminTopBar from './adminTopBar.jsx';
 import { internalApi } from '../../lib/internalApi.js';
 import { canInternal } from '../../app/internalSession.js';
-
-const PAGE_SIZE = 20;
 
 function Field({ label, value }) {
   if (value === undefined || value === null || value === '') return null;
@@ -54,28 +53,29 @@ function IntegrationDetail({ companyId, provider, onClose }) {
               </div>
             ) : null}
           </div>
-          {d.company_name ? (
-            <div style={{ marginBottom: 12 }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Target workspace</span>
-              <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#0284c7', marginTop: 2 }}>{d.company_name}</div>
-            </div>
-          ) : null}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+            <Field label="Account" value={d.account} />
+            <Field label="Connected since" value={d.connected_since ? new Date(d.connected_since).toLocaleString() : null} />
             <Field label="Last sync" value={d.last_sync_at ? new Date(d.last_sync_at).toLocaleString() : null} />
-            <Field label="Records in last sync" value={d.records_synced} />
-            <Field label="Auth type" value={d.auth_type} />
-            <Field label="Sync frequency" value={d.sync_frequency} />
+            <Field label="Connected by" value={d.connected_by} />
           </div>
-          {d.sync_scope ? (
-            <div style={{ marginBottom: 12 }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Synchronized data objects</span>
-              <div style={{ fontSize: '0.85rem', color: '#0f172a', marginTop: 2 }}>{d.sync_scope}</div>
+          {d.last_error ? (
+            <div style={{ marginBottom: 16 }}>
+              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Last error</span>
+              <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#b91c1c', lineHeight: 1.5 }}>{d.last_error}</p>
             </div>
           ) : null}
-          {d.detail ? (
+          {d.leads_last_30_days ? (
             <div style={{ marginBottom: 16 }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Diagnostic finding</span>
-              <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#334155', lineHeight: 1.5 }}>{d.detail}</p>
+              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Leads (last 30 days)</span>
+              <div style={{ fontSize: '0.95rem', fontWeight: 600, color: '#0f172a', margin: '4px 0 8px' }}>{d.leads_last_30_days.total}</div>
+              {d.leads_last_30_days.by_status ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {Object.entries(d.leads_last_30_days.by_status).map(([status, count]) => (
+                    <span key={status} className="admin-badge">{status}: {count}</span>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : null}
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', borderTop: '1px solid #f1f5f9', paddingTop: 14 }}>
@@ -91,7 +91,6 @@ export default function InternalIntegrations() {
   const canRead = canInternal('integrations.read');
   const [company, setCompany] = useState('all');
   const [companies, setCompanies] = useState([]);
-  const [offset, setOffset] = useState(0);
   const [list, setList] = useState({ status: 'loading' });
   const [inspect, setInspect] = useState(null); // {companyId, provider} | null
 
@@ -102,14 +101,14 @@ export default function InternalIntegrations() {
 
   const load = () => {
     setList((s) => ({ ...s, status: 'loading' }));
-    internalApi('/integrations', { params: { company: company === 'all' ? undefined : company, limit: PAGE_SIZE, offset } })
+    internalApi('/integrations', { params: { company: company === 'all' ? undefined : company } })
       .then((data) => setList({ status: 'ready', data }))
       .catch((error) => setList({ status: 'error', error }));
   };
 
-  useEffect(() => { if (canRead) load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, company, offset]);
+  useEffect(() => { if (canRead) load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, company]);
 
-  const resetFilters = () => { setCompany('all'); setOffset(0); toast('Filters reset.'); };
+  const resetFilters = () => { setCompany('all'); toast('Filters reset.'); };
 
   if (!canRead) {
     return (
@@ -121,7 +120,6 @@ export default function InternalIntegrations() {
   }
 
   const items = list.status === 'ready' ? (list.data.items || []) : [];
-  const total = list.status === 'ready' ? (list.data.total ?? items.length) : 0;
 
   return (
     <div className="admin-overview-container">
@@ -130,7 +128,7 @@ export default function InternalIntegrations() {
       <div className="admin-filters-bar">
         <div className="admin-filter-group">
           <label className="admin-filter-label">Company scope</label>
-          <select className="admin-select" value={company} onChange={(e) => { setOffset(0); setCompany(e.target.value); }}>
+          <select className="admin-select" value={company} onChange={(e) => setCompany(e.target.value)}>
             <option value="all">All companies</option>
             {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
@@ -162,7 +160,7 @@ export default function InternalIntegrations() {
                   <th className="admin-th" style={{ width: 240 }}>COMPANY</th>
                   <th className="admin-th" style={{ width: 180 }}>STATUS</th>
                   <th className="admin-th" style={{ width: 180 }}>LAST SYNC</th>
-                  <th className="admin-th" style={{ width: 190 }}>RECORDS IN LAST SYNC</th>
+                  <th className="admin-th" style={{ width: 150 }}>LEADS (7 DAYS)</th>
                   <th className="admin-th" style={{ width: 140 }}></th>
                 </tr>
               </thead>
@@ -170,42 +168,38 @@ export default function InternalIntegrations() {
                 {items.length === 0 ? (
                   <tr><td colSpan={6} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No integrations match your filters.</td></tr>
                 ) : (
-                  items.map((item) => (
-                    <tr key={item.id || `${item.company}-${item.provider}`}>
-                      {item.error ? (
-                        <td className="admin-td" colSpan={6}>
-                          <span style={{ fontWeight: 500, color: '#0f172a' }}>{item.name || item.company}</span>
-                          <span className="note-line" style={{ marginLeft: 8 }}>{item.error}</span>
-                        </td>
-                      ) : (
-                        <>
-                          <td className="admin-td" style={{ color: '#0f172a', fontWeight: 500 }}>{item.provider}</td>
-                          <td className="admin-td">
-                            <a href="#inspect" className="admin-company-link" onClick={(e) => { e.preventDefault(); setInspect({ companyId: item.company || item.company_id, provider: item.provider }); }}>
-                              {item.company_name || item.company}
+                  items.map((item) => {
+                    const requested = item.status === 'setup_incomplete' && !item.account;
+                    return (
+                      <tr key={`${item.company_id}:${item.provider}`}>
+                        <td className="admin-td" style={{ color: '#0f172a', fontWeight: 500 }}>{item.provider}</td>
+                        <td className="admin-td">
+                          {requested ? (
+                            item.company_name
+                          ) : (
+                            <a href="#inspect" className="admin-company-link" onClick={(e) => { e.preventDefault(); setInspect({ companyId: item.company_id, provider: item.provider }); }}>
+                              {item.company_name}
                             </a>
-                          </td>
-                          <td className="admin-td">{item.status ? <span className="admin-badge">{item.status}</span> : null}</td>
-                          <td className="admin-td" style={{ color: '#334155' }}>{item.last_sync_at ? new Date(item.last_sync_at).toLocaleString() : ''}</td>
-                          <td className="admin-td" style={{ color: '#334155' }}>{item.records_synced ?? ''}</td>
-                          <td className="admin-td" style={{ textAlign: 'right' }}>
-                            <button type="button" className="admin-action-btn" onClick={() => setInspect({ companyId: item.company || item.company_id, provider: item.provider })}>Inspect connection</button>
-                          </td>
-                        </>
-                      )}
-                    </tr>
-                  ))
+                          )}
+                        </td>
+                        <td className="admin-td">
+                          {item.status ? <span className="admin-badge">{item.status}</span> : null}
+                          {item.last_error ? <div style={{ color: '#b91c1c', fontSize: '0.78rem', marginTop: 4 }}>{item.last_error}</div> : null}
+                          {item.writeback_error ? <div style={{ color: '#b91c1c', fontSize: '0.78rem', marginTop: 4 }}>Writeback: {item.writeback_error}</div> : null}
+                        </td>
+                        <td className="admin-td" style={{ color: '#334155' }}>{item.last_sync_at ? new Date(item.last_sync_at).toLocaleString() : ''}</td>
+                        <td className="admin-td" style={{ color: '#334155' }}>{item.leads_last_7_days ?? ''}</td>
+                        <td className="admin-td" style={{ textAlign: 'right' }}>
+                          {!requested ? (
+                            <button type="button" className="admin-action-btn" onClick={() => setInspect({ companyId: item.company_id, provider: item.provider })}>Inspect connection</button>
+                          ) : null}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
-          </div>
-        ) : null}
-
-        {list.status === 'ready' && total > PAGE_SIZE ? (
-          <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
-            <span className="muted small">{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</span>
-            <button type="button" className="admin-action-btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Prev</button>
-            <button type="button" className="admin-action-btn" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</button>
           </div>
         ) : null}
       </div>

@@ -5,7 +5,6 @@ import AdminTopBar from './adminTopBar.jsx';
 import { internalApi } from '../../lib/internalApi.js';
 import { canInternal } from '../../app/internalSession.js';
 
-const PAGE_SIZE = 20;
 
 function AgentDetail({ companyId, agentId, onClose }) {
   const [state, setState] = useState({ status: 'loading' });
@@ -44,16 +43,28 @@ function AgentDetail({ companyId, agentId, onClose }) {
               <div><span className="admin-badge">{a.status}</span></div>
             </div>
           ) : null}
-          {a.model ? (
+          {a.group ? (
             <div style={{ marginBottom: 12 }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Model</span>
-              <div style={{ fontSize: '0.9rem', color: '#0f172a' }}>{a.model}</div>
+              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Group</span>
+              <div style={{ fontSize: '0.9rem', color: '#0f172a' }}>{a.group}</div>
             </div>
           ) : null}
-          {a.notes ? (
+          {a.does ? (
+            <div style={{ marginBottom: 12 }}>
+              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Does</span>
+              <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#334155', lineHeight: 1.5 }}>{a.does}</p>
+            </div>
+          ) : null}
+          {a.choices ? (
+            <div style={{ marginBottom: 12 }}>
+              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Choices</span>
+              <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#334155', lineHeight: 1.5 }}>{a.choices}</p>
+            </div>
+          ) : null}
+          {a.schedule ? (
             <div style={{ marginBottom: 14 }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Notes</span>
-              <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#334155', lineHeight: 1.5 }}>{a.notes}</p>
+              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Schedule</span>
+              <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#334155', lineHeight: 1.5 }}>{a.schedule}</p>
             </div>
           ) : null}
           <div className="right"><Button className="btn btn--outline btn--small" onClick={onClose}>Close</Button></div>
@@ -67,28 +78,29 @@ export default function InternalAiOperations() {
   const canRead = canInternal('agents.read');
   const [company, setCompany] = useState('');
   const [companies, setCompanies] = useState([]);
-  const [offset, setOffset] = useState(0);
+  const [showCompanyFilter, setShowCompanyFilter] = useState(true);
   const [list, setList] = useState({ status: 'loading' });
   const [selected, setSelected] = useState(null); // {companyId, agentId} | null
 
   useEffect(() => {
     if (!canRead) return;
-    internalApi('/companies', { params: { limit: 100 } }).then((data) => setCompanies(data.items || [])).catch(() => {});
+    internalApi('/companies', { params: { limit: 200 } })
+      .then((data) => setCompanies(data.items || []))
+      .catch((error) => { if (error.status === 403) setShowCompanyFilter(false); });
   }, [canRead]);
 
   const load = () => {
     setList((s) => ({ ...s, status: 'loading' }));
-    internalApi('/agents', { params: { company: company || undefined, limit: PAGE_SIZE, offset } })
+    internalApi('/agents', { params: { company: company || undefined } })
       .then((data) => setList({ status: 'ready', data }))
       .catch((error) => setList({ status: 'error', error }));
   };
 
-  useEffect(() => { if (canRead) load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, company, offset]);
+  useEffect(() => { if (canRead) load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, company]);
 
-  const resetFilters = () => { setCompany(''); setOffset(0); toast('Filters reset.'); };
+  const resetFilters = () => { setCompany(''); toast('Filters reset.'); };
 
   const items = list.status === 'ready' ? (list.data.items || []) : [];
-  const total = list.status === 'ready' ? (list.data.total ?? items.length) : 0;
 
   return (
     <div className="admin-overview-container">
@@ -99,13 +111,15 @@ export default function InternalAiOperations() {
       ) : (
         <>
           <div className="admin-filters-bar">
-            <div className="admin-filter-group">
-              <label className="admin-filter-label">Company</label>
-              <select className="admin-select" value={company} onChange={(e) => { setOffset(0); setCompany(e.target.value); }}>
-                <option value="">All companies</option>
-                {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
+            {showCompanyFilter ? (
+              <div className="admin-filter-group">
+                <label className="admin-filter-label">Company</label>
+                <select className="admin-select" value={company} onChange={(e) => setCompany(e.target.value)}>
+                  <option value="">All companies</option>
+                  {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </div>
+            ) : null}
             <button type="button" className="admin-reset-btn" onClick={resetFilters}>Reset filters</button>
           </div>
 
@@ -116,6 +130,23 @@ export default function InternalAiOperations() {
             </div>
             <p className="admin-subtitle">Inspect agent configuration across workspaces.</p>
           </div>
+
+          {list.status === 'ready' ? (
+            <div className="admin-kpi-grid">
+              <div className="admin-kpi-card">
+                <div className="admin-kpi-label">Active</div>
+                <div className="admin-kpi-val">{list.data.active ?? ''}</div>
+              </div>
+              <div className="admin-kpi-card">
+                <div className="admin-kpi-label">Paused</div>
+                <div className="admin-kpi-val">{list.data.paused ?? ''}</div>
+              </div>
+              <div className="admin-kpi-card">
+                <div className="admin-kpi-label">Off</div>
+                <div className="admin-kpi-val">{list.data.off ?? ''}</div>
+              </div>
+            </div>
+          ) : null}
 
           <div className="admin-card">
             {list.status === 'loading' ? <p className="muted" style={{ padding: '24px 14px' }}>Loading…</p> : null}
@@ -143,9 +174,9 @@ export default function InternalAiOperations() {
                       <tr><td colSpan={5} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No agents found.</td></tr>
                     ) : (
                       items.map((item) => (
-                        <tr key={item.id}>
+                        <tr key={`${item.company_id}:${item.agent_id}`}>
                           {item.error ? (
-                            <td className="admin-td" colSpan={5} style={{ color: '#b91c1c' }}>{item.name || item.id}: {item.error}</td>
+                            <td className="admin-td" colSpan={5} style={{ color: '#b91c1c' }}>{item.name || item.agent_id}: {item.error}</td>
                           ) : (
                             <>
                               <td className="admin-td" style={{ color: '#334155' }}>{item.name}</td>
@@ -153,7 +184,7 @@ export default function InternalAiOperations() {
                               <td className="admin-td" style={{ color: '#334155' }}>{item.role}</td>
                               <td className="admin-td">{item.status ? <span className="admin-badge">{item.status}</span> : null}</td>
                               <td className="admin-td" style={{ textAlign: 'right' }}>
-                                <button type="button" className="admin-action-btn" onClick={() => setSelected({ companyId: item.company_id, agentId: item.id })}>Inspect agent</button>
+                                <button type="button" className="admin-action-btn" onClick={() => setSelected({ companyId: item.company_id, agentId: item.agent_id })}>Inspect agent</button>
                               </td>
                             </>
                           )}
@@ -162,14 +193,6 @@ export default function InternalAiOperations() {
                     )}
                   </tbody>
                 </table>
-              </div>
-            ) : null}
-
-            {list.status === 'ready' && total > PAGE_SIZE ? (
-              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
-                <span className="muted small">{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</span>
-                <button type="button" className="admin-action-btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Prev</button>
-                <button type="button" className="admin-action-btn" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</button>
               </div>
             ) : null}
           </div>

@@ -34,6 +34,14 @@ class ApiError extends Error { constructor(status, message) { super(message); th
 
 // Set by the App component: what to do when the server says the session is over.
 let onSignedOut = () => {};
+// Several photo tiles can 401 around the same moment (each PrivatePhoto fetches independently);
+// this makes sure the sign-out flow itself only runs once per session, not once per failing photo.
+let signedOutHandled = false;
+function handleSignedOut() {
+  if (signedOutHandled) return;
+  signedOutHandled = true;
+  onSignedOut();
+}
 
 async function api(path, { method = "GET", body, auth = true } = {}) {
   const headers = { "Content-Type": "application/json" };
@@ -46,7 +54,7 @@ async function api(path, { method = "GET", body, auth = true } = {}) {
   }
   let data = null;
   try { data = await response.json(); } catch { /* no body */ }
-  if (response.status === 401 && auth) { onSignedOut(); throw new ApiError(401, "Your session ended. Please log in again."); }
+  if (response.status === 401 && auth) { handleSignedOut(); throw new ApiError(401, "Your session ended. Please log in again."); }
   if (!response.ok) {
     const detail = data && typeof data.detail === "string" ? data.detail : "Something went wrong. Please try again.";
     throw new ApiError(response.status, detail);
@@ -63,7 +71,7 @@ async function fetchPhotoBlob(id) {
   } catch {
     throw new ApiError(0, "Cannot reach the server. Check your connection and try again.");
   }
-  if (response.status === 401) { onSignedOut(); throw new ApiError(401, "Your session ended. Please log in again."); }
+  if (response.status === 401) { handleSignedOut(); throw new ApiError(401, "Your session ended. Please log in again."); }
   if (!response.ok) throw new ApiError(response.status, response.status === 404 ? "This photo is not available." : "Could not load this photo.");
   return response.blob();
 }
@@ -356,7 +364,7 @@ function MemoryView({ onForgotten }) {
 // <img src="/v1/portal/photos/{id}"> (the browser would send no Authorization header for it).
 function PrivatePhoto({ id, alt }) {
   const [url, setUrl] = useState(null);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState(null);
   useEffect(() => {
     let current = true;
     let created = null;
@@ -364,10 +372,10 @@ function PrivatePhoto({ id, alt }) {
       if (!current) return;
       created = URL.createObjectURL(blob);
       setUrl(created);
-    }).catch(() => { if (current) setFailed(true); });
+    }).catch((err) => { if (current) setError(err.message || "This photo is not available."); });
     return () => { current = false; if (created) URL.revokeObjectURL(created); };
   }, [id]);
-  if (failed) return <div className="card empty">This photo is not available.</div>;
+  if (error) return <div className="card empty">{error}</div>;
   if (!url) return <p className="muted">Loading…</p>;
   return <img src={url} alt={alt} style={{ width: "100%", borderRadius: 8, display: "block" }} />;
 }
@@ -450,6 +458,7 @@ function PortalApp() {
 
   async function start() {
     setScreen("loading");
+    signedOutHandled = false;
     let result;
     try {
       result = await api("/me");

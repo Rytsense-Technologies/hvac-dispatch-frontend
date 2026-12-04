@@ -28,13 +28,15 @@ export default function InternalAuditLog() {
   const [exporting, setExporting] = useState(false);
   const [selectedLog, setSelectedLog] = useState(null);
 
+  const [nextBeforeId, setNextBeforeId] = useState(null);
+
   const loadFirst = () => {
     setStatus('loading');
     internalApi('/audit', { params: { limit: PAGE_SIZE } })
       .then((data) => {
-        const items = data.items || [];
-        setRows(items);
-        setHasMore(items.length === PAGE_SIZE);
+        setRows(data.events || []);
+        setNextBeforeId(data.next_before_id ?? null);
+        setHasMore(data.next_before_id != null);
         setStatus('ready');
       })
       .catch((err) => { setError(err); setStatus('error'); });
@@ -43,14 +45,13 @@ export default function InternalAuditLog() {
   useEffect(() => { loadFirst(); }, []);
 
   const loadMore = () => {
-    if (rows.length === 0) return;
+    if (nextBeforeId == null) return;
     setStatus('loading-more');
-    const beforeId = rows[rows.length - 1].id;
-    internalApi('/audit', { params: { limit: PAGE_SIZE, before_id: beforeId } })
+    internalApi('/audit', { params: { limit: PAGE_SIZE, before_id: nextBeforeId } })
       .then((data) => {
-        const items = data.items || [];
-        setRows((r) => [...r, ...items]);
-        setHasMore(items.length === PAGE_SIZE);
+        setRows((r) => [...r, ...(data.events || [])]);
+        setNextBeforeId(data.next_before_id ?? null);
+        setHasMore(data.next_before_id != null);
         setStatus('ready');
       })
       .catch((err) => { setError(err); setStatus('error'); });
@@ -117,14 +118,14 @@ export default function InternalAuditLog() {
                 ) : (
                   rows.map((item) => (
                     <tr key={item.id}>
-                      <td className="admin-td" style={{ color: '#334155' }}>{item.created_at ? new Date(item.created_at).toLocaleString() : ''}</td>
-                      <td className="admin-td" style={{ color: '#334155' }}>{item.actor_name || item.actor_email || ''}</td>
+                      <td className="admin-td" style={{ color: '#334155' }}>{item.at ? new Date(item.at).toLocaleString() : ''}</td>
+                      <td className="admin-td" style={{ color: '#334155' }}>{item.actor || ''}</td>
                       <td className="admin-td">
                         <a href="#inspect" style={{ color: '#0f172a', fontWeight: 500, textDecoration: 'none' }} onClick={(e) => { e.preventDefault(); setSelectedLog(item); }}>
-                          {item.action || item.event || '—'}
+                          {item.action || '—'}
                         </a>
                       </td>
-                      <td className="admin-td" style={{ color: '#334155' }}>{item.company_name || ''}</td>
+                      <td className="admin-td" style={{ color: '#334155' }}>{item.company || ''}</td>
                       <td className="admin-td" style={{ color: '#334155' }}>{item.reason || ''}</td>
                     </tr>
                   ))
@@ -134,7 +135,7 @@ export default function InternalAuditLog() {
           </div>
         ) : null}
 
-        {status !== 'loading' && status !== 'error' && hasMore ? (
+        {status !== 'loading' && status !== 'error' && rows.length > 0 && hasMore ? (
           <div className="right" style={{ marginTop: 12 }}>
             <Button className="btn btn--outline btn--small" onClick={loadMore} disabled={status === 'loading-more'}>
               {status === 'loading-more' ? 'Loading…' : 'Load older'}
@@ -144,13 +145,14 @@ export default function InternalAuditLog() {
       </div>
 
       {selectedLog ? (
-        <Dialog title={`Audit record · ${selectedLog.action || selectedLog.event || ''}`} onClose={() => setSelectedLog(null)}>
+        <Dialog title={`Audit record · ${selectedLog.action || ''}`} onClose={() => setSelectedLog(null)}>
           <div className="stack">
-            {selectedLog.created_at ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Timestamp</span><div style={{ fontWeight: 600, color: '#0f172a' }}>{new Date(selectedLog.created_at).toLocaleString()}</div></div> : null}
-            {(selectedLog.actor_name || selectedLog.actor_email) ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Actor</span><div>{selectedLog.actor_name} {selectedLog.actor_email ? `· ${selectedLog.actor_email}` : ''}</div></div> : null}
-            {selectedLog.company_name ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Company</span><div style={{ color: '#0284c7', fontWeight: 600 }}>{selectedLog.company_name}</div></div> : null}
+            {selectedLog.at ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Timestamp</span><div style={{ fontWeight: 600, color: '#0f172a' }}>{new Date(selectedLog.at).toLocaleString()}</div></div> : null}
+            {selectedLog.actor ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Actor</span><div>{selectedLog.actor}{selectedLog.role ? ` · ${selectedLog.role}` : ''}</div></div> : null}
+            {selectedLog.company ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Company</span><div style={{ color: '#0284c7', fontWeight: 600 }}>{selectedLog.company}</div></div> : null}
+            {selectedLog.target ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Target</span><div>{selectedLog.target}</div></div> : null}
             {selectedLog.reason ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Reason</span><div>{selectedLog.reason}</div></div> : null}
-            {selectedLog.ip_address ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>IP address</span><div>{selectedLog.ip_address}</div></div> : null}
+            {selectedLog.ip ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>IP address</span><div>{selectedLog.ip}</div></div> : null}
             {selectedLog.detail ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Detail</span><p style={{ margin: '4px 0 0 0' }}>{typeof selectedLog.detail === 'string' ? selectedLog.detail : JSON.stringify(selectedLog.detail)}</p></div> : null}
             <div className="right"><Button className="btn btn--primary btn--small" onClick={() => setSelectedLog(null)}>Close</Button></div>
           </div>

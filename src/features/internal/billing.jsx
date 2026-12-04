@@ -1,8 +1,4 @@
 // Super-admin (Internal Control) Billing - wired to the real /internal/v1/billing API.
-// NOTE: the mark-paid/void/collect action paths are not spelled out in the backend doc (only the
-// GET paths are) - they are inferred from this doc's own POST /companies/{id}/suspend-style idiom
-// as POST /billing/invoices/{company}/{id}/mark-paid|void|collect. Confirm against the real
-// backend before release.
 import { useEffect, useState } from 'react';
 import { Dialog, Button, toast } from '../../components/index.js';
 import AdminTopBar from './adminTopBar.jsx';
@@ -43,6 +39,10 @@ function moneyLabel(amount_minor, currency) {
   return `${currency ? currency.toUpperCase() + ' ' : '$'}${amount}`;
 }
 
+// UI action kind -> the API's path segment. "mark-paid" is kept as the internal/UI kind name;
+// the API itself answers "Not found" on anything but POST .../paid.
+const ACTION_PATHS = { 'mark-paid': 'paid', void: 'void', collect: 'collect' };
+
 // Reason + optional note/bank reference + type-the-company-name confirmation, used for every
 // money-moving invoice action. The submit button only enables once the typed name matches exactly.
 function MoneyActionDialog({ invoice, kind, onClose, onDone }) {
@@ -64,10 +64,11 @@ function MoneyActionDialog({ invoice, kind, onClose, onDone }) {
     setError('');
     setBusy(true);
     try {
-      const body = { reason: reason.trim(), confirm: true };
+      const body = { reason: reason.trim() };
       if (note.trim()) body.note = note.trim();
-      if (bankRef.trim()) body.bank_reference = bankRef.trim();
-      await internalApi(`/billing/invoices/${invoice.company_id}/${invoice.id}/${kind}`, { method: 'POST', body });
+      if (bankRef.trim()) body.reference = bankRef.trim();
+      if (kind === 'collect') body.confirm = true;
+      await internalApi(`/billing/invoices/${invoice.company_id}/${invoice.id}/${ACTION_PATHS[kind]}`, { method: 'POST', body });
       onClose();
       onDone();
     } catch (err) {
@@ -115,7 +116,7 @@ function AnswerRequestDialog({ request, onClose, onDone }) {
     try {
       const body = { status, reason: reason.trim() };
       if (note.trim()) body.note = note.trim();
-      await internalApi(`/billing/requests/${request.company_id}/${request.id}`, { method: 'PATCH', body });
+      await internalApi(`/billing/requests/${request.company}/${request.id}`, { method: 'PATCH', body });
       onClose();
       onDone();
     } catch (err) {
@@ -124,7 +125,7 @@ function AnswerRequestDialog({ request, onClose, onDone }) {
   };
 
   return (
-    <Dialog title={`Answer request · ${request.company_name || request.company_id}`} onClose={onClose}>
+    <Dialog title={`Answer request · ${request.company_name || request.company}`} onClose={onClose}>
       <form onSubmit={submit} className="stack">
         <div className="field">
           <label htmlFor="reqStatus">Status</label>
@@ -182,15 +183,16 @@ function InvoiceDetail({ companyId, invoiceId, canManage, onClose, onChanged }) 
       {inv ? (
         <div className="stack">
           {inv.company_name ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Company</span><div style={{ fontWeight: 600, color: '#0f172a' }}>{inv.company_name}</div></div> : null}
-          {moneyLabel(inv.amount_minor, inv.currency) ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Amount</span><div style={{ fontWeight: 600, color: '#0f172a' }}>{moneyLabel(inv.amount_minor, inv.currency)}</div></div> : null}
+          {moneyLabel(inv.total_minor, inv.currency) ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Amount</span><div style={{ fontWeight: 600, color: '#0f172a' }}>{moneyLabel(inv.total_minor, inv.currency)}</div></div> : null}
+          {inv.due_text ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Still owed</span><div style={{ fontWeight: 600, color: '#0f172a' }}>{inv.due_text}</div></div> : null}
           {inv.status ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Status</span><div><span className="admin-badge">{inv.status}</span></div></div> : null}
-          {inv.due_at ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Due</span><div>{new Date(inv.due_at).toLocaleDateString()}</div></div> : null}
+          {inv.collect_error ? <div><span style={{ fontSize: '0.78rem', color: '#64748b' }}>Collection error</span><div style={{ color: '#b91c1c' }}>{inv.collect_error}</div></div> : null}
 
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <Button className="btn btn--outline btn--small" onClick={downloadPdf}>Download PDF</Button>
-            {canManage && inv.status !== 'paid' && inv.status !== 'void' ? <Button className="btn btn--outline btn--small" onClick={() => setAction('mark-paid')}>Mark paid</Button> : null}
-            {canManage && inv.status !== 'void' ? <Button className="btn btn--outline btn--small" onClick={() => setAction('void')}>Void</Button> : null}
-            {canManage && inv.status !== 'paid' && inv.status !== 'void' ? <Button className="btn btn--danger btn--small" onClick={() => setAction('collect')}>Collect</Button> : null}
+            {canManage && inv.status === 'issued' ? <Button className="btn btn--outline btn--small" onClick={() => setAction('mark-paid')}>Mark paid</Button> : null}
+            {canManage && inv.status === 'issued' ? <Button className="btn btn--outline btn--small" onClick={() => setAction('void')}>Void</Button> : null}
+            {canManage && inv.status === 'issued' && inv.due_minor > 0 ? <Button className="btn btn--danger btn--small" onClick={() => setAction('collect')}>Collect</Button> : null}
           </div>
 
           <div className="right"><Button className="btn btn--outline btn--small" onClick={onClose}>Close</Button></div>
@@ -211,40 +213,51 @@ function InvoiceDetail({ companyId, invoiceId, canManage, onClose, onChanged }) 
 
 function SummaryKpis({ summary }) {
   if (!summary) return null;
+  const outstandingEntries = Object.entries(summary.outstanding || {});
   const cards = [
-    ['Outstanding', moneyLabel(summary.outstanding_minor, summary.currency)],
-    ['Collected this period', moneyLabel(summary.collected_minor, summary.currency)],
-    ['Trial accounts', summary.trial_count],
-    ['Past due', summary.past_due_count],
+    ['Companies', summary.companies],
+    ['Paid invoices', summary.paid_invoices],
+    ['Issued invoices', summary.issued_invoices],
+    ['Trial accounts', summary.trial_accounts],
+    ['Past due', summary.past_due],
   ].filter(([, v]) => v !== undefined && v !== null);
-  if (cards.length === 0) return null;
+  if (cards.length === 0 && outstandingEntries.length === 0) return null;
   return (
-    <div className="admin-kpi-grid">
-      {cards.map(([label, val]) => (
-        <div className="admin-kpi-card" key={label}>
-          <div className="admin-kpi-label">{label}</div>
-          <div className="admin-kpi-val">{val}</div>
-        </div>
-      ))}
-    </div>
+    <>
+      {summary.mode === 'sandbox' ? <span className="admin-badge" style={{ marginBottom: 10, display: 'inline-block' }}>Test mode</span> : null}
+      <div className="admin-kpi-grid">
+        {outstandingEntries.length ? (
+          <div className="admin-kpi-card">
+            <div className="admin-kpi-label">Outstanding</div>
+            {outstandingEntries.map(([currency, v]) => (
+              <div className="admin-kpi-val" key={currency} style={{ fontSize: '1.1rem' }}>{v.text}</div>
+            ))}
+          </div>
+        ) : null}
+        {cards.map(([label, val]) => (
+          <div className="admin-kpi-card" key={label}>
+            <div className="admin-kpi-label">{label}</div>
+            <div className="admin-kpi-val">{val}</div>
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 
 function SubscriptionsTab({ companyId }) {
-  const [offset, setOffset] = useState(0);
   const [list, setList] = useState({ status: 'loading' });
 
   const load = () => {
     setList((s) => ({ ...s, status: 'loading' }));
-    internalApi('/billing/subscriptions', { params: { company: companyId || undefined, limit: PAGE_SIZE, offset } })
+    internalApi('/billing/subscriptions', { params: { company: companyId || undefined } })
       .then((data) => setList({ status: 'ready', data }))
       .catch((error) => setList({ status: 'error', error }));
   };
 
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [companyId, offset]);
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [companyId]);
 
   const items = list.status === 'ready' ? (list.data.items || []) : [];
-  const total = list.status === 'ready' ? (list.data.total ?? items.length) : 0;
 
   if (list.status === 'loading') return <p className="muted" style={{ padding: '24px 14px' }}>Loading…</p>;
   if (list.status === 'error') return (
@@ -282,13 +295,6 @@ function SubscriptionsTab({ companyId }) {
           </tbody>
         </table>
       </div>
-      {total > PAGE_SIZE ? (
-        <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
-          <span className="muted small">{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</span>
-          <button type="button" className="admin-action-btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Prev</button>
-          <button type="button" className="admin-action-btn" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</button>
-        </div>
-      ) : null}
     </>
   );
 }
@@ -327,13 +333,14 @@ function InvoicesTab({ companyId, canManage }) {
               <th className="admin-th">COMPANY</th>
               <th className="admin-th">INVOICE</th>
               <th className="admin-th">AMOUNT</th>
+              <th className="admin-th">DUE</th>
               <th className="admin-th">STATUS</th>
               <th className="admin-th"></th>
             </tr>
           </thead>
           <tbody>
             {items.length === 0 ? (
-              <tr><td colSpan={5} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No invoices found.</td></tr>
+              <tr><td colSpan={6} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No invoices found.</td></tr>
             ) : (
               items.map((inv) => (
                 <tr key={inv.id}>
@@ -341,7 +348,8 @@ function InvoicesTab({ companyId, canManage }) {
                   <td className="admin-td">
                     <a href="#inspect" className="admin-company-link" onClick={(e) => { e.preventDefault(); setInspect({ companyId: inv.company_id, invoiceId: inv.id }); }}>{inv.number || inv.id}</a>
                   </td>
-                  <td className="admin-td" style={{ color: '#334155' }}>{moneyLabel(inv.amount_minor, inv.currency) || ''}</td>
+                  <td className="admin-td" style={{ color: '#334155' }}>{moneyLabel(inv.total_minor, inv.currency) || ''}</td>
+                  <td className="admin-td" style={{ color: inv.collect_error ? '#b91c1c' : '#334155' }}>{inv.collect_error || inv.due_text || ''}</td>
                   <td className="admin-td">{inv.status ? <span className="admin-badge">{inv.status}</span> : null}</td>
                   <td className="admin-td" style={{ textAlign: 'right' }}>
                     <button type="button" className="admin-action-btn" onClick={() => setInspect({ companyId: inv.company_id, invoiceId: inv.id })}>Inspect</button>
@@ -367,68 +375,80 @@ function InvoicesTab({ companyId, canManage }) {
   );
 }
 
-function RequestsTab({ companyId, canManage }) {
-  const [offset, setOffset] = useState(0);
+function RequestsTab({ canManage }) {
+  const [status, setStatus] = useState('new');
   const [list, setList] = useState({ status: 'loading' });
   const [answering, setAnswering] = useState(null);
 
   const load = () => {
     setList((s) => ({ ...s, status: 'loading' }));
-    internalApi('/billing/requests', { params: { company: companyId || undefined, limit: PAGE_SIZE, offset } })
+    internalApi('/billing/requests', { params: { status } })
       .then((data) => setList({ status: 'ready', data }))
       .catch((error) => setList({ status: 'error', error }));
   };
 
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [companyId, offset]);
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [status]);
 
-  const items = list.status === 'ready' ? (list.data.items || []) : [];
-  const total = list.status === 'ready' ? (list.data.total ?? items.length) : 0;
-
-  if (list.status === 'loading') return <p className="muted" style={{ padding: '24px 14px' }}>Loading…</p>;
-  if (list.status === 'error') return (
-    <div className="stack" style={{ padding: '24px 14px' }}>
-      <p className="note-line" role="alert">{list.error.message}</p>
-      <Button className="btn btn--outline btn--small" onClick={load}>Retry</Button>
-    </div>
-  );
+  const items = list.status === 'ready' ? (list.data.requests || []) : [];
 
   return (
     <>
-      <div className="admin-table-wrap">
-        <table className="admin-table">
-          <thead>
-            <tr>
-              <th className="admin-th">COMPANY</th>
-              <th className="admin-th">REQUEST</th>
-              <th className="admin-th">STATUS</th>
-              {canManage ? <th className="admin-th"></th> : null}
-            </tr>
-          </thead>
-          <tbody>
-            {items.length === 0 ? (
-              <tr><td colSpan={canManage ? 4 : 3} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No requests found.</td></tr>
-            ) : (
-              items.map((r) => (
-                <tr key={r.id}>
-                  <td className="admin-td">{r.error ? <span className="note-line" role="alert">{r.name || r.id}: {r.error}</span> : (r.company_name || '—')}</td>
-                  <td className="admin-td" style={{ color: '#334155' }}>{r.message || r.note || r.type || ''}</td>
-                  <td className="admin-td">{r.status ? <span className="admin-badge">{r.status}</span> : null}</td>
-                  {canManage ? (
-                    <td className="admin-td" style={{ textAlign: 'right' }}>
-                      {r.status !== 'closed' ? <button type="button" className="admin-action-btn" onClick={() => setAnswering(r)}>Answer</button> : null}
-                    </td>
-                  ) : null}
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+      <div className="row" style={{ gap: 8, marginBottom: 12 }}>
+        <select className="admin-select" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="new">New</option>
+          <option value="contacted">Contacted</option>
+          <option value="closed">Closed</option>
+        </select>
       </div>
-      {total > PAGE_SIZE ? (
-        <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
-          <span className="muted small">{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</span>
-          <button type="button" className="admin-action-btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Prev</button>
-          <button type="button" className="admin-action-btn" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</button>
+
+      {list.status === 'loading' ? <p className="muted" style={{ padding: '24px 14px' }}>Loading…</p> : null}
+      {list.status === 'error' ? (
+        <div className="stack" style={{ padding: '24px 14px' }}>
+          <p className="note-line" role="alert">{list.error.message}</p>
+          <Button className="btn btn--outline btn--small" onClick={load}>Retry</Button>
+        </div>
+      ) : null}
+
+      {list.status === 'ready' ? (
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th className="admin-th">COMPANY</th>
+                <th className="admin-th">PLAN</th>
+                <th className="admin-th">CONTACT</th>
+                <th className="admin-th">EXPECTED CALLS</th>
+                <th className="admin-th">MESSAGE</th>
+                <th className="admin-th">STATUS</th>
+                {canManage ? <th className="admin-th"></th> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {items.length === 0 ? (
+                <tr><td colSpan={canManage ? 7 : 6} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No requests found.</td></tr>
+              ) : (
+                items.map((r) => (
+                  <tr key={r.id}>
+                    <td className="admin-td">{r.company_name || '—'}</td>
+                    <td className="admin-td" style={{ color: '#334155' }}>{r.plan || ''}</td>
+                    <td className="admin-td" style={{ color: '#334155' }}>
+                      {r.contact_name || ''}
+                      {r.contact_email ? <div className="muted small">{r.contact_email}</div> : null}
+                      {r.phone ? <div className="muted small">{r.phone}</div> : null}
+                    </td>
+                    <td className="admin-td" style={{ color: '#334155' }}>{r.expected_calls ?? ''}</td>
+                    <td className="admin-td" style={{ color: '#334155' }}>{r.message || r.note || ''}</td>
+                    <td className="admin-td">{r.status ? <span className="admin-badge">{r.status}</span> : null}</td>
+                    {canManage ? (
+                      <td className="admin-td" style={{ textAlign: 'right' }}>
+                        {r.status !== 'closed' ? <button type="button" className="admin-action-btn" onClick={() => setAnswering(r)}>Answer</button> : null}
+                      </td>
+                    ) : null}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       ) : null}
 
@@ -447,7 +467,7 @@ export default function InternalBilling() {
 
   const loadSummary = () => {
     setSummary({ status: 'loading' });
-    internalApi('/billing/summary', { params: { company: companyId || undefined } })
+    internalApi('/billing/summary', { params: { company: companyId || undefined, period: '30d' } })
       .then((data) => setSummary({ status: 'ready', data }))
       .catch((error) => setSummary({ status: 'error', error }));
   };
@@ -493,7 +513,7 @@ export default function InternalBilling() {
 
         {tab === 'subscriptions' ? <SubscriptionsTab companyId={companyId} /> : null}
         {tab === 'invoices' ? <InvoicesTab companyId={companyId} canManage={canManage} /> : null}
-        {tab === 'requests' ? <RequestsTab companyId={companyId} canManage={canManage} /> : null}
+        {tab === 'requests' ? <RequestsTab canManage={canManage} /> : null}
       </div>
     </div>
   );

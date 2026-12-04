@@ -56,7 +56,7 @@ function JobDetail({ companyId, jobId, onClose }) {
   const job = state.status === 'ready' ? state.data : null;
 
   return (
-    <Dialog title={job ? `Job · ${displayOf(job.title) || displayOf(job) || jobId}` : 'Job'} onClose={onClose}>
+    <Dialog title={job ? `Job · ${job.service_type || jobId}` : 'Job'} onClose={onClose}>
       {state.status === 'loading' ? <p className="muted">Loading…</p> : null}
       {state.status === 'error' ? (
         <div className="stack">
@@ -79,6 +79,7 @@ function JobDetail({ companyId, jobId, onClose }) {
 export default function DispatchJobs() {
   const canRead = canInternal('jobs.read');
   const [companies, setCompanies] = useState([]);
+  const [showCompanyFilter, setShowCompanyFilter] = useState(true);
   const [companyScope, setCompanyScope] = useState('all');
   const [offset, setOffset] = useState(0);
   const [list, setList] = useState({ status: 'loading' });
@@ -86,7 +87,9 @@ export default function DispatchJobs() {
 
   useEffect(() => {
     if (!canRead) return;
-    internalApi('/companies', { params: { limit: 100 } }).then((data) => setCompanies(data.items || [])).catch(() => {});
+    internalApi('/companies', { params: { limit: 200 } })
+      .then((data) => setCompanies(data.items || []))
+      .catch((error) => { if (error.status === 403) setShowCompanyFilter(false); });
   }, [canRead]);
 
   const load = () => {
@@ -117,13 +120,15 @@ export default function DispatchJobs() {
       <AdminTopBar crumb="Dispatch & jobs" />
 
       <div className="admin-filters-bar">
-        <div className="admin-filter-group">
-          <label className="admin-filter-label">Company scope</label>
-          <select className="admin-select" value={companyScope} onChange={(e) => { setOffset(0); setCompanyScope(e.target.value); }}>
-            <option value="all">All companies</option>
-            {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </div>
+        {showCompanyFilter ? (
+          <div className="admin-filter-group">
+            <label className="admin-filter-label">Company scope</label>
+            <select className="admin-select" value={companyScope} onChange={(e) => { setOffset(0); setCompanyScope(e.target.value); }}>
+              <option value="all">All companies</option>
+              {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>
+        ) : null}
         <button type="button" className="admin-reset-btn" onClick={() => { setCompanyScope('all'); setOffset(0); }}>Reset filters</button>
       </div>
 
@@ -163,25 +168,25 @@ export default function DispatchJobs() {
                   items.map((job) => (
                     job.error ? (
                       <tr key={job.id}>
-                        <td className="admin-td">{job.name || job.id}</td>
+                        <td className="admin-td">{job.service_type || job.id}</td>
                         <td className="admin-td" colSpan={4} style={{ color: '#b91c1c' }}>{job.error}</td>
                       </tr>
                     ) : (
                       <tr key={job.id}>
                         <td className="admin-td">
-                          <div style={{ color: '#0f172a', fontWeight: 500, fontSize: '0.85rem' }}>{displayOf(job.title) || displayOf(job) || job.id}</div>
+                          <div style={{ color: '#0f172a', fontWeight: 500, fontSize: '0.85rem' }}>{job.service_type}</div>
                         </td>
                         <td className="admin-td">
-                          {displayOf(job.company) ? (
-                            <a href="#inspect" className="admin-company-link" onClick={(e) => { e.preventDefault(); setSelected({ companyId: job.company?.id || job.company, jobId: job.id }); }}>
-                              {displayOf(job.company)}
+                          {job.company_name ? (
+                            <a href="#inspect" className="admin-company-link" onClick={(e) => { e.preventDefault(); setSelected({ companyId: job.company_id, jobId: job.id }); }}>
+                              {job.company_name}
                             </a>
                           ) : null}
                         </td>
                         <td className="admin-td" style={{ color: '#334155' }}>{displayOf(job.technician)}</td>
-                        <td className="admin-td">{job.status ? <span className="admin-badge">{job.status}</span> : null}</td>
+                        <td className="admin-td">{job.status_label ? <span className="admin-badge">{job.status_label}</span> : null}</td>
                         <td className="admin-td" style={{ textAlign: 'right' }}>
-                          <button type="button" className="admin-action-btn" onClick={() => setSelected({ companyId: job.company?.id || job.company, jobId: job.id })}>View job</button>
+                          <button type="button" className="admin-action-btn" onClick={() => setSelected({ companyId: job.company_id, jobId: job.id })}>View job</button>
                         </td>
                       </tr>
                     )
