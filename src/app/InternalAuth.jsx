@@ -15,7 +15,7 @@ export function InternalLoginScreen({ onSignedIn, message }) {
   const [password, setPassword] = useState('');
   const [step, setStep] = useState('password'); // 'password' | '2fa' | 'forgot'
   const [challenge, setChallenge] = useState(null);
-  const [code, setCode] = useState('');
+  const [twoFaMessage, setTwoFaMessage] = useState('');
   const [text, setText] = useState(message || '');
   const [busy, setBusy] = useState(false);
   const field = useRef(null);
@@ -68,7 +68,7 @@ export function InternalLoginScreen({ onSignedIn, message }) {
       setPassword('');
       if (data.two_factor_required) {
         setChallenge(data.challenge);
-        setText(data.message || '');
+        setTwoFaMessage(data.message || '');
         setStep('2fa');
       } else {
         setInternalCsrf(data.csrf_token);
@@ -77,27 +77,6 @@ export function InternalLoginScreen({ onSignedIn, message }) {
     } catch (error) {
       setPassword('');
       setText(error.retryAfter ? cooldownText(Math.ceil(error.retryAfter / 60)) : error.message);
-    } finally { setBusy(false); }
-  };
-
-  const submitCode = async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    setText('');
-    try {
-      const data = await internalApi('/auth/login/2fa', { method: 'POST', body: { challenge, code: code.trim() } });
-      setInternalCsrf(data.csrf_token);
-      onSignedIn(data.staff);
-    } catch (error) {
-      if (error.status === 401 && /expired/i.test(error.message)) {
-        setStep('password');
-        setCode('');
-        setChallenge(null);
-        setText(error.message);
-      } else {
-        setCode('');
-        setText(error.retryAfter ? cooldownText(Math.ceil(error.retryAfter / 60)) : error.message);
-      }
     } finally { setBusy(false); }
   };
 
@@ -141,19 +120,61 @@ export function InternalLoginScreen({ onSignedIn, message }) {
             <p className="muted small"><a href="#" onClick={(e) => { e.preventDefault(); setStep('password'); setText(''); }}>Back to sign in</a></p>
           </form>
         ) : (
-          <form className="login__box" onSubmit={submitCode}>
-            <h1>Check your authenticator app</h1>
-            <p className="muted">{text || 'Enter the 6-digit code, or a recovery code.'}</p>
-            <div className="field">
-              <label htmlFor="intCode">Code</label>
-              <input id="intCode" ref={field} type="text" autoComplete="one-time-code" required maxLength={40} value={code} onChange={(e) => setCode(e.target.value)} />
-            </div>
-            <button className="btn btn--primary" type="submit" disabled={busy}>Verify</button>
-            <p className="muted small"><a href="#" onClick={(e) => { e.preventDefault(); setStep('password'); setText(''); }}>Start again</a></p>
-          </form>
+          <InternalTwoFactorCodeForm
+            challenge={challenge}
+            message={twoFaMessage}
+            onSignedIn={onSignedIn}
+            onStartOver={(msg) => { setStep('password'); setChallenge(null); setText(msg || ''); }}
+          />
         )}
       </div>
     </main>
+  );
+}
+
+// The 2FA code-entry step on its own, as a form fragment with no outer page chrome - reused both
+// by the step==='2fa' branch above (a direct /internal/login visit) and by the common login form
+// in App.jsx (which already did the password step itself, via the internal login endpoint, and
+// just needs this one step next - that form has its own <main>/page wrapper, so this can't embed
+// InternalLoginScreen's, which renders one of its own).
+export function InternalTwoFactorCodeForm({ challenge, message, onSignedIn, onStartOver }) {
+  const [code, setCode] = useState('');
+  const [text, setText] = useState(message || '');
+  const [busy, setBusy] = useState(false);
+  const field = useRef(null);
+
+  useEffect(() => { field.current?.focus(); }, []);
+
+  const submitCode = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setText('');
+    try {
+      const data = await internalApi('/auth/login/2fa', { method: 'POST', body: { challenge, code: code.trim() } });
+      setInternalCsrf(data.csrf_token);
+      onSignedIn(data.staff);
+    } catch (error) {
+      if (error.status === 401 && /expired/i.test(error.message)) {
+        setCode('');
+        onStartOver(error.message);
+      } else {
+        setCode('');
+        setText(error.retryAfter ? cooldownText(Math.ceil(error.retryAfter / 60)) : error.message);
+      }
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <form className="login__box" onSubmit={submitCode}>
+      <h1>Check your authenticator app</h1>
+      <p className="muted">{text || 'Enter the 6-digit code, or a recovery code.'}</p>
+      <div className="field">
+        <label htmlFor="intCode">Code</label>
+        <input id="intCode" ref={field} type="text" autoComplete="one-time-code" required maxLength={40} value={code} onChange={(e) => setCode(e.target.value)} />
+      </div>
+      <button className="btn btn--primary" type="submit" disabled={busy}>Verify</button>
+      <p className="muted small"><a href="#" onClick={(e) => { e.preventDefault(); onStartOver(''); }}>Start again</a></p>
+    </form>
   );
 }
 

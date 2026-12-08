@@ -19,7 +19,8 @@ import { usePathname, navigate } from './router.js';
 import InternalShell from './InternalShell.jsx';
 import { internalApi, onInternalSessionExpired, setInternalCsrf } from '../lib/internalApi.js';
 import { internalSession } from './internalSession.js';
-import { InternalLoginScreen, InternalTwoFactorRequiredScreen, InternalSetPasswordScreen } from './InternalAuth.jsx';
+import { InternalLoginScreen, InternalTwoFactorCodeForm, InternalTwoFactorRequiredScreen, InternalSetPasswordScreen } from './InternalAuth.jsx';
+import { isCompanyAccountNotFoundError } from '../lib/authFallback.js';
 
 const allowedIn = (section) => !SECTION_ROLES[section.id] || can(...SECTION_ROLES[section.id]);
 
@@ -79,7 +80,7 @@ class SectionBoundary extends Component {
 // say so on the sign-in page. (https and localhost are secure contexts: no notice.)
 const INSECURE_ADDRESS = typeof window !== 'undefined' && window.isSecureContext === false;
 
-function LoginForm({ message, setupOpen, signupOpen, onSignedIn, onRegister, onSignup, onForgot }) {
+function LoginForm({ message, setupOpen, signupOpen, onSignedIn, onRegister, onSignup, onForgot, onInternalSignedIn, onInternalTwoFactorRequired }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -95,8 +96,9 @@ function LoginForm({ message, setupOpen, signupOpen, onSignedIn, onRegister, onS
     setBusy(true);
     setText('');
     setTechLink(false);
+    const typedPassword = password;
     try {
-      const data = await api('/v1/auth/login', { method: 'POST', body: { email: email.trim(), password } });
+      const data = await api('/v1/auth/login', { method: 'POST', body: { email: email.trim(), password: typedPassword } });
       if (data.identity?.role === 'technician') {
         setPassword('');
         session.role = 'technician';
@@ -118,6 +120,26 @@ function LoginForm({ message, setupOpen, signupOpen, onSignedIn, onRegister, onS
       setPassword('');
       onSignedIn(data);
     } catch (error) {
+      // A super admin (and other internal staff) signs in on this same form - no separate page to
+      // find - by retrying the same typed credentials against the internal staff login, but only
+      // when this company login failed because there is no company account with this email at all
+      // (see lib/authFallback.js for why that's the only safe trigger, and why it is inert today).
+      if (isCompanyAccountNotFoundError(error)) {
+        try {
+          const staffData = await internalApi('/auth/login', { method: 'POST', body: { email: email.trim(), password: typedPassword } });
+          setPassword('');
+          if (staffData.two_factor_required) {
+            onInternalTwoFactorRequired(staffData.challenge);
+          } else {
+            setInternalCsrf(staffData.csrf_token);
+            onInternalSignedIn();
+          }
+          return;
+        } catch {
+          // Fall through to the company error below - showing two different messages for the
+          // same form would itself hint at which system recognized the email.
+        }
+      }
       setPassword(''); // never leave a password in the field after a failure
       setText(error.message);
     } finally { setBusy(false); }
@@ -309,10 +331,14 @@ function SuspendedScreen({ message, onSignOut }) {
 }
 
 // Decides which of the three forms to show, and whether "Register the first admin" is offered at all.
-function AuthScreen({ message, onSignedIn }) {
+function AuthScreen({ message, onSignedIn, onInternalSignedIn }) {
   const [view, setView] = useState('login');
   const [setup, setSetup] = useState(null);
   const [signupOpen, setSignupOpen] = useState(false);
+  // Set only when this same form's password check already matched an internal staff account
+  // that needs its 2FA code next (see LoginForm's submit) - entirely separate from the company
+  // setup/signup/forgot views above; no company session exists yet at this point.
+  const [internalChallenge, setInternalChallenge] = useState(null);
 
   useEffect(() => {
     let live = true;
@@ -357,10 +383,29 @@ function AuthScreen({ message, onSignedIn }) {
         <p className="login__foot-tagline">Built for the people behind every service.</p>
       </div>
       <div className="login__panel">
-        {view === 'login' && <LoginForm message={message} setupOpen={!!setup?.open} signupOpen={signupOpen} onSignedIn={onSignedIn} onRegister={() => setView('register')} onSignup={() => setView('signup')} onForgot={() => setView('forgot')} />}
+        {view === 'login' && (
+          <LoginForm
+            message={message}
+            setupOpen={!!setup?.open}
+            signupOpen={signupOpen}
+            onSignedIn={onSignedIn}
+            onRegister={() => setView('register')}
+            onSignup={() => setView('signup')}
+            onForgot={() => setView('forgot')}
+            onInternalSignedIn={onInternalSignedIn}
+            onInternalTwoFactorRequired={(challenge) => { setInternalChallenge(challenge); setView('internal-2fa'); }}
+          />
+        )}
         {view === 'signup' && <SignupForm onBack={() => setView('login')} />}
         {view === 'register' && <RegisterForm codeRequired={!!setup?.code_required} onRegistered={onSignedIn} onBack={() => setView('login')} />}
         {view === 'forgot' && <ForgotForm onBack={() => setView('login')} />}
+        {view === 'internal-2fa' && (
+          <InternalTwoFactorCodeForm
+            challenge={internalChallenge}
+            onSignedIn={onInternalSignedIn}
+            onStartOver={() => { setInternalChallenge(null); setView('login'); }}
+          />
+        )}
       </div>
     </main>
   );
@@ -635,6 +680,15 @@ export default function App() {
     }
   }, []);
 
+  // Called once the common login form's own call to /internal/v1/auth/login (password, then its
+  // 2FA code if one was required) has fully succeeded. Re-checks /auth/me - exactly like a direct
+  // visit to /internal/login already does - so a forced first-time 2FA setup is still honored,
+  // then moves the address to /internal so isInternalPath takes over the render from here.
+  const onInternalSignedIn = useCallback(async () => {
+    await bootstrapInternal();
+    navigate('/internal');
+  }, [bootstrapInternal]);
+
   useEffect(() => {
     if (!isInternalPath || isSetPasswordPath) return;
     bootstrapInternal();
@@ -780,7 +834,7 @@ export default function App() {
 
   return (
     <>
-      {state.phase === 'out' && <AuthScreen message={state.message} onSignedIn={enter} />}
+      {state.phase === 'out' && <AuthScreen message={state.message} onSignedIn={enter} onInternalSignedIn={onInternalSignedIn} />}
       {state.phase === 'suspended' && <SuspendedScreen message={state.message} onSignOut={signOut} />}
       {state.phase === 'in' && <Shell timezone={state.timezone} onSignOut={signOut} />}
       <Toasts />
