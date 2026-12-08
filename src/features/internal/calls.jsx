@@ -8,6 +8,8 @@ import { canInternal } from '../../app/internalSession.js';
 
 const PAGE_SIZE = 20;
 
+const PERIOD_LABEL = { '24h': 'the last 24 hours', '7d': 'the last 7 days', '30d': 'the last 30 days' };
+
 function formatDuration(seconds) {
   if (seconds === null || seconds === undefined) return '';
   const total = Math.max(0, Math.round(seconds));
@@ -92,6 +94,7 @@ export default function CallsNumbers() {
   const canRead = canInternal('calls.read');
   const [tab, setTab] = useState('calls');
   const [company, setCompany] = useState('');
+  const [period, setPeriod] = useState('7d');
   const [companies, setCompanies] = useState([]);
   const [companyScopeHidden, setCompanyScopeHidden] = useState(false);
   const [callsOffset, setCallsOffset] = useState(0);
@@ -110,7 +113,7 @@ export default function CallsNumbers() {
 
   const loadCalls = () => {
     setCalls((s) => ({ ...s, status: 'loading' }));
-    internalApi('/calls', { params: { company: company || undefined, limit: PAGE_SIZE, offset: callsOffset } })
+    internalApi('/calls', { params: { company: company || undefined, period, limit: PAGE_SIZE, offset: callsOffset } })
       .then((data) => setCalls({ status: 'ready', data }))
       .catch((error) => setCalls({ status: 'error', error }));
   };
@@ -121,10 +124,10 @@ export default function CallsNumbers() {
       .catch((error) => setNumbers({ status: 'error', error }));
   };
 
-  useEffect(() => { if (canRead && tab === 'calls') loadCalls(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, tab, company, callsOffset]);
+  useEffect(() => { if (canRead && tab === 'calls') loadCalls(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, tab, company, period, callsOffset]);
   useEffect(() => { if (canRead && tab === 'numbers') loadNumbers(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, tab, company]);
 
-  const resetFilters = () => { setCompany(''); setCallsOffset(0); toast('Filters reset.'); };
+  const resetFilters = () => { setCompany(''); setPeriod('7d'); setCallsOffset(0); toast('Filters reset.'); };
 
   const callItems = calls.status === 'ready' ? (calls.data.items || []) : [];
   const callTotal = calls.status === 'ready' ? (calls.data.total ?? callItems.length) : 0;
@@ -148,6 +151,16 @@ export default function CallsNumbers() {
                 </select>
               </div>
             ) : null}
+
+            <div className="admin-filter-group">
+              <label className="admin-filter-label">Activity period</label>
+              <select className="admin-select" value={period} onChange={(e) => { setCallsOffset(0); setPeriod(e.target.value); }}>
+                <option value="24h">Last 24 hours</option>
+                <option value="7d">Last 7 days</option>
+                <option value="30d">Last 30 days</option>
+              </select>
+            </div>
+
             <button type="button" className="admin-reset-btn" onClick={resetFilters}>Reset filters</button>
           </div>
 
@@ -189,7 +202,7 @@ export default function CallsNumbers() {
                     </thead>
                     <tbody>
                       {callItems.length === 0 ? (
-                        <tr><td colSpan={7} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No calls found.</td></tr>
+                        <tr><td colSpan={7} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>{`No calls in ${PERIOD_LABEL[period] || period}.`}</td></tr>
                       ) : (
                         callItems.map((call) => (
                           <tr key={call.id}>

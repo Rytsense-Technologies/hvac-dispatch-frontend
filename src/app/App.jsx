@@ -723,6 +723,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    // Super admin pages (including /internal/set-password) have no company session at all and use
+    // their own sign-in check (internalApi('/auth/me')) - calling the company one here too would
+    // just log a 401 on every super admin page for no reason.
+    if (isInternalPath) return;
     // A 403 saying the company itself is suspended - at sign-in or mid-session - replaces the whole
     // page with a full-page notice, never a form error or the data behind it.
     onSuspended((message) => {
@@ -772,7 +776,7 @@ export default function App() {
         }
         leave('');
       });
-  }, [enter, leave]);
+  }, [enter, leave, isInternalPath]);
 
   const signOut = async () => {
     try { await api('/v1/auth/session', { method: 'DELETE' }); } catch { /* signing out locally is enough */ }
