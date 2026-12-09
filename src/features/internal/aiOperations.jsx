@@ -6,6 +6,36 @@ import { internalApi } from '../../lib/internalApi.js';
 import { canInternal } from '../../app/internalSession.js';
 
 
+// `choices`/`schedule` on the agent-detail response can be an object keyed by setting (e.g. the
+// receptionist's {hours, voice, closed_message, ...}) - rendering an object directly as JSX
+// children throws ("Objects are not valid as a React child"), which is what used to blank this
+// whole page's content down to the SectionBoundary fallback. Render any non-primitive value as
+// JSON instead of guessing its shape.
+function renderDetailValue(value) {
+  if (value === null || value === undefined || value === '') return '';
+  if (typeof value === 'object') {
+    return (
+      <pre style={{ margin: 0, fontSize: '0.8rem', color: '#334155', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, padding: 8, whiteSpace: 'pre-wrap' }}>
+        {JSON.stringify(value, null, 2)}
+      </pre>
+    );
+  }
+  return String(value);
+}
+
+function KeyValueRows({ data }) {
+  return (
+    <div style={{ marginTop: 4 }}>
+      {Object.entries(data).map(([k, v]) => (
+        <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', borderBottom: '1px solid #f1f5f9' }}>
+          <span style={{ fontSize: '0.8rem', color: '#64748b' }}>{k}</span>
+          <span style={{ fontSize: '0.85rem', color: '#334155', textAlign: 'right' }}>{renderDetailValue(v)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function AgentDetail({ companyId, agentId, onClose }) {
   const [state, setState] = useState({ status: 'loading' });
 
@@ -58,13 +88,21 @@ function AgentDetail({ companyId, agentId, onClose }) {
           {a.choices ? (
             <div style={{ marginBottom: 12 }}>
               <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Choices</span>
-              <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#334155', lineHeight: 1.5 }}>{a.choices}</p>
+              {typeof a.choices === 'object' ? (
+                <KeyValueRows data={a.choices} />
+              ) : (
+                <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#334155', lineHeight: 1.5 }}>{a.choices}</p>
+              )}
             </div>
           ) : null}
           {a.schedule ? (
             <div style={{ marginBottom: 14 }}>
               <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Schedule</span>
-              <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#334155', lineHeight: 1.5 }}>{a.schedule}</p>
+              {typeof a.schedule === 'object' ? (
+                <KeyValueRows data={a.schedule} />
+              ) : (
+                <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#334155', lineHeight: 1.5 }}>{a.schedule}</p>
+              )}
             </div>
           ) : null}
           <div className="right"><Button className="btn btn--outline btn--small" onClick={onClose}>Close</Button></div>

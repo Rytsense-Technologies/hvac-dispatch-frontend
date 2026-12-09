@@ -378,6 +378,9 @@ function CallDialog({ id, onCall, canCall, onClose }) {
   else if (state.error) body = <ErrorBox error={state.error} />;
   else {
     const c = state.data;
+    // The backend sends the literal string "None" (not an empty/falsy value) when there was no
+    // escalation - c.escalation is otherwise an object, so a plain truthy check always says "Yes".
+    const escalated = !!c.escalation && c.escalation !== 'None';
     const [tone, label] = c.outcome ? [OUTCOME_TONE[c.outcome.code] || 'neutral', c.outcome.label] : ['neutral', ''];
     body = (
       <>
@@ -386,7 +389,7 @@ function CallDialog({ id, onCall, canCall, onClose }) {
           <br />
           <strong>Outcome:</strong> {label || '—'}
           <br />
-          <strong>Escalation:</strong> {c.escalation ? 'Yes' : 'None'}
+          <strong>Escalation:</strong> {escalated ? 'Yes' : 'None'}
         </p>
         <div className="agent-banner">
           <strong>Summary</strong>
@@ -405,7 +408,7 @@ function CallDialog({ id, onCall, canCall, onClose }) {
             ['Started', formatDateTime(c.started_at)],
             ['Duration', formatDuration(c.duration_seconds)],
           ]} />
-          {c.escalation ? (
+          {escalated ? (
             <>
               <Note tone="bad" text="This call was escalated: an emergency, handled by a person." />
               <Details rows={objectRows(c.escalation)} />

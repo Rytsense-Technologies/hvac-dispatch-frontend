@@ -51,6 +51,18 @@ function photoStepKind(action) {
   return null;
 }
 
+// These three actions each need their own typed field (not the single shared "Add a note" box) -
+// detected by the request path the backend itself gave us, not by guessing the action's id/code.
+function isServiceNotesAction(action) {
+  return /\/service-notes(\?|$)/.test(action?.request?.path || '');
+}
+function isBlockerAction(action) {
+  return /\/blocker(\?|$)/.test(action?.request?.path || '');
+}
+function isExtensionAction(action) {
+  return /\/extension(\?|$)/.test(action?.request?.path || '');
+}
+
 function jobWindowText(job) {
   if (job.when) return job.when;
   if (job.window_start && job.window_end) return `${formatDateTime(job.window_start)} – ${formatTime(job.window_end)}`;
@@ -123,6 +135,14 @@ export default function TechPortal() {
   const [addressInput, setAddressInput] = useState('');
   const [actionBusy, setActionBusy] = useState(null);
   const detailSeq = useRef(0);
+
+  const [notesEditOpen, setNotesEditOpen] = useState(false);
+  const [notesEditText, setNotesEditText] = useState('');
+  const [blockerEditOpen, setBlockerEditOpen] = useState(false);
+  const [blockerEditText, setBlockerEditText] = useState('');
+  const [extensionOpen, setExtensionOpen] = useState(false);
+  const [extensionMinutes, setExtensionMinutes] = useState(15);
+  const [extensionReason, setExtensionReason] = useState('');
 
   const [jobPhotos, setJobPhotos] = useState({ status: 'idle' });
   const [uploadingKind, setUploadingKind] = useState(null);
@@ -200,7 +220,7 @@ export default function TechPortal() {
             body: {
               latitude: pos.coords.latitude,
               longitude: pos.coords.longitude,
-              accuracy: pos.coords.accuracy,
+              accuracy_meters: pos.coords.accuracy,
             },
           }).catch(() => {
             // Office map will just show this technician as stale; nothing to show the tech here.
@@ -263,6 +283,12 @@ export default function TechPortal() {
     setActiveJobId(job.id);
     setPhotoReasonFor(null);
     setPhotoReasonText('');
+    setNotesEditOpen(false);
+    setBlockerEditOpen(false);
+    setExtensionOpen(false);
+    setExtensionReason('');
+    // Re-fetch fresh every time a job is opened, not just the first time - a signed S3 photo url
+    // is only good for 5 minutes, so a stale cached list could show links that no longer work.
     fetchJobDetail(job.id);
     fetchJobPhotos(job.id);
   };
@@ -276,6 +302,10 @@ export default function TechPortal() {
     setPhotoReasonFor(null);
     setPhotoReasonText('');
     setUploadingKind(null);
+    setNotesEditOpen(false);
+    setBlockerEditOpen(false);
+    setExtensionOpen(false);
+    setExtensionReason('');
     chosenKindRef.current = null;
     pendingStepActionRef.current = null;
   };
@@ -357,9 +387,18 @@ export default function TechPortal() {
           await api(`/v1/tech/jobs/${item.jobId}/photos`, { method: 'POST', params: { kind: item.kind, caption: item.caption || undefined }, body: item.file });
           pendingUploadsRef.current.shift();
           syncPendingPhotoCount();
-          if (item.jobId === activeJobId) {
-            fetchJobPhotos(item.jobId);
-            if (item.stepAction) handleAction(item.stepAction);
+          if (item.jobId === activeJobId) fetchJobPhotos(item.jobId);
+          // The step waiting on this photo must still go out even if the job dialog that queued it
+          // has since been closed (or a different job opened) - sent directly, not via handleAction,
+          // since that depends on this job's dialog still being the open one.
+          if (item.stepAction?.request?.path) {
+            api(item.stepAction.request.path, { method: item.stepAction.request.method || 'POST', body: item.stepAction.request.body || {} })
+              .then(() => {
+                toast(`${actionLabel(item.stepAction)} saved.`);
+                loadToday();
+                if (item.jobId === activeJobId) fetchJobDetail(item.jobId);
+              })
+              .catch((error) => toast(error.message, 'bad'));
           }
         } catch (error) {
           if (error.status === 0) break; // still offline; try again on the next 'online' event
@@ -379,12 +418,12 @@ export default function TechPortal() {
   // Every action carries its own request {method, path, body} - send exactly that, only adding
   // location/note (or, for confirm_address, the edited address) on top. Never build the request by hand.
   const handleAction = async (action, extraBody) => {
-    if (!activeJobId || action?.allowed === false) return;
+    if (!activeJobId || action?.allowed === false) return false;
     const code = actionCode(action);
     const request = action?.request;
     if (!request?.path) {
       toast('This action is not available right now.', 'bad');
-      return;
+      return false;
     }
     setActionBusy(code);
     try {
@@ -411,6 +450,7 @@ export default function TechPortal() {
       setPhotoReasonText('');
       await fetchJobDetail(activeJobId);
       loadToday();
+      return true;
     } catch (error) {
       // A step that needs a before/after photo answers 409 without one, with a message that says so;
       // offer the reason box only for that case, since a 409 for another reason (a held job, say)
@@ -419,6 +459,7 @@ export default function TechPortal() {
         setPhotoReasonFor(code);
       }
       toast(error.message, 'bad');
+      return false;
     } finally {
       setActionBusy(null);
     }
@@ -926,6 +967,130 @@ export default function TechPortal() {
                   {(jobDetail.data.actions || []).map((action) => {
                     const code = actionCode(action);
                     const blocked = action?.allowed === false;
+
+                    if (isServiceNotesAction(action)) {
+                      return (
+                        <div key={code} className="tech-action-wrap">
+                          <Button
+                            className="btn btn--small btn--secondary"
+                            disabled={actionBusy !== null || blocked}
+                            onClick={() => { setNotesEditText(jobDetail.data.service_notes || ''); setNotesEditOpen((v) => !v); }}
+                          >
+                            {jobDetail.data.service_notes ? 'Edit service notes' : 'Add service notes'}
+                          </Button>
+                          {blocked && action?.why_not ? <p className="muted small tech-action-why-not">{action.why_not}</p> : null}
+                          {notesEditOpen ? (
+                            <div style={{ marginTop: 6 }}>
+                              <textarea
+                                rows={3}
+                                value={notesEditText}
+                                onChange={(e) => setNotesEditText(e.target.value)}
+                                placeholder="Service notes for this job"
+                                style={{ width: '100%', padding: '7px 10px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem', boxSizing: 'border-box', fontFamily: 'inherit', resize: 'vertical' }}
+                              />
+                              <div className="row" style={{ gap: 8, marginTop: 6 }}>
+                                <Button
+                                  className="btn btn--primary btn--small"
+                                  disabled={actionBusy !== null}
+                                  onClick={async () => { if (await handleAction(action, { text: notesEditText.trim() })) setNotesEditOpen(false); }}
+                                >
+                                  Save notes
+                                </Button>
+                                <Button className="btn btn--outline btn--small" onClick={() => setNotesEditOpen(false)}>Cancel</Button>
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    }
+
+                    if (isBlockerAction(action)) {
+                      return (
+                        <div key={code} className="tech-action-wrap">
+                          <Button
+                            className="btn btn--small btn--secondary"
+                            disabled={actionBusy !== null || blocked}
+                            onClick={() => { setBlockerEditText(blockerText(jobDetail.data.blocker)); setBlockerEditOpen((v) => !v); }}
+                          >
+                            {jobDetail.data.blocker ? 'Update blocker' : 'Report a blocker'}
+                          </Button>
+                          {blocked && action?.why_not ? <p className="muted small tech-action-why-not">{action.why_not}</p> : null}
+                          {blockerEditOpen ? (
+                            <div style={{ marginTop: 6 }}>
+                              <textarea
+                                rows={2}
+                                value={blockerEditText}
+                                onChange={(e) => setBlockerEditText(e.target.value)}
+                                placeholder="What is preventing the job"
+                                style={{ width: '100%', padding: '7px 10px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem', boxSizing: 'border-box', fontFamily: 'inherit', resize: 'vertical' }}
+                              />
+                              <div className="row" style={{ gap: 8, marginTop: 6 }}>
+                                <Button
+                                  className="btn btn--primary btn--small"
+                                  disabled={actionBusy !== null || !blockerEditText.trim()}
+                                  onClick={async () => { if (await handleAction(action, { text: blockerEditText.trim() })) setBlockerEditOpen(false); }}
+                                >
+                                  Save
+                                </Button>
+                                <Button className="btn btn--outline btn--small" onClick={() => setBlockerEditOpen(false)}>Cancel</Button>
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    }
+
+                    if (isExtensionAction(action)) {
+                      return (
+                        <div key={code} className="tech-action-wrap">
+                          <Button
+                            className="btn btn--small btn--secondary"
+                            disabled={actionBusy !== null || blocked}
+                            onClick={() => setExtensionOpen((v) => !v)}
+                          >
+                            Extend job time
+                          </Button>
+                          {blocked && action?.why_not ? <p className="muted small tech-action-why-not">{action.why_not}</p> : null}
+                          {extensionOpen ? (
+                            <div style={{ marginTop: 6 }}>
+                              <select
+                                value={extensionMinutes}
+                                onChange={(e) => setExtensionMinutes(Number(e.target.value))}
+                                style={{ width: '100%', padding: '7px 10px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem', boxSizing: 'border-box', marginBottom: 6 }}
+                              >
+                                <option value={15}>15 minutes</option>
+                                <option value={30}>30 minutes</option>
+                                <option value={45}>45 minutes</option>
+                                <option value={60}>60 minutes</option>
+                              </select>
+                              <textarea
+                                rows={2}
+                                value={extensionReason}
+                                onChange={(e) => setExtensionReason(e.target.value)}
+                                placeholder="Why more time is needed"
+                                style={{ width: '100%', padding: '7px 10px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem', boxSizing: 'border-box', fontFamily: 'inherit', resize: 'vertical' }}
+                              />
+                              <div className="row" style={{ gap: 8, marginTop: 6 }}>
+                                <Button
+                                  className="btn btn--primary btn--small"
+                                  disabled={actionBusy !== null || !extensionReason.trim()}
+                                  onClick={async () => {
+                                    if (await handleAction(action, { minutes: extensionMinutes, reason: extensionReason.trim() })) {
+                                      setExtensionOpen(false);
+                                      setExtensionReason('');
+                                    }
+                                  }}
+                                >
+                                  Request extension
+                                </Button>
+                                <Button className="btn btn--outline btn--small" onClick={() => setExtensionOpen(false)}>Cancel</Button>
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    }
+
                     // While the photo list is still loading, whether a before/after photo exists is
                     // unknown - don't guess "Take a photo" from an empty list that just hasn't loaded yet.
                     const photosLoaded = jobPhotos.status === 'ready';
@@ -937,6 +1102,10 @@ export default function TechPortal() {
                     const label = needsPhoto
                       ? (photoKind === 'before' ? 'Take a before photo' : 'Take an after photo')
                       : actionLabel(action);
+                    // A 409 can reveal a photo is needed even when needsPhoto's own up-front guess
+                    // (from session.photosRequired, only known as of sign-in) said otherwise - once
+                    // that happens, the reason link/box must still show, not just the error toast.
+                    const photoReasonAvailable = needsPhoto || photoReasonFor === code;
                     return (
                       <div key={code} className="tech-action-wrap">
                         <Button
@@ -949,7 +1118,7 @@ export default function TechPortal() {
                         {blocked && action?.why_not ? (
                           <p className="muted small tech-action-why-not">{action.why_not}</p>
                         ) : null}
-                        {needsPhoto ? (
+                        {photoReasonAvailable ? (
                           <div style={{ marginTop: 4 }}>
                             <button
                               type="button"

@@ -434,7 +434,7 @@ function ImportDialog({ campaigns, reload, onClose }) {
         </p>
         <Field label="Upload CSV File"><input type="file" accept=".csv,text/csv" onChange={async (e) => { const file = e.target.files[0]; if (file) setText(await file.text()); }} /></Field>
         <Field label="Or Paste CSV Data"><textarea rows={6} aria-label="CSV text" placeholder="name,phone,email,last_service,consent,consent_text" value={text} onChange={(e) => setText(e.target.value)} /></Field>
-        <Field label="Assign Campaign"><Select options={[['', 'Default reactivation campaign']].concat(campaigns.filter((c) => c.kind === 'reactivation').map((c) => [String(c.id), c.name]))} value={campaign} onChange={setCampaign} /></Field>
+        <Field label="Assign Campaign"><Select options={[['', 'Default reactivation campaign']].concat(campaigns.filter((c) => c.kind === 'reactivation').map((c) => [String(c.id), c.name]))} value={campaign} onChange={(e) => setCampaign(e.target.value)} /></Field>
         {result ? (
           <div>
             <Note text={`${result.imported} imported, ${result.duplicates} duplicates, ${result.rejected} rejected, ${result.without_consent} without consent.`} tone={result.rejected ? 'warn' : 'good'} />

@@ -25,7 +25,7 @@ function profileSummaryText(profile) {
 
 function hoursSummaryText(hours) {
   if (!hours) return null;
-  const v = hours.values;
+  const v = hours;
   let fallback = null;
   if (v) {
     const daysStr = Array.isArray(v.days) && v.days.length === 5 ? 'Monday–Friday' : (Array.isArray(v.days) && v.days.length ? 'Monday–Saturday' : null);
@@ -142,7 +142,7 @@ export default function Settings() {
 
   // ServiceTitan modal state (plan preview only - no real integration yet)
   const [stRecords, setStRecords] = useState({ customers: true, jobs: true, team: true });
-  const [stPreference, setStPreference] = useState('Review before sync');
+  const [stPreference, setStPreference] = useState('review_before_sync');
 
   const loadSettings = async (quiet) => {
     if (!quiet) setLoad((s) => ({ ...s, status: 'loading' }));
@@ -150,8 +150,8 @@ export default function Settings() {
       const res = await api('/v1/settings');
       setLoad({ status: 'ready', data: res, error: null });
       setProfileNameInput(res?.profile?.name || '');
-      if (res?.hours?.values) {
-        const h = res.hours.values;
+      if (res?.hours) {
+        const h = res.hours;
         setHoursForm((prev) => ({
           days: Array.isArray(h.days) && h.days.length ? h.days : prev.days,
           open: h.open || prev.open,
@@ -533,9 +533,8 @@ export default function Settings() {
             </div>
 
             <select className="wizard-select" value={stPreference} onChange={(e) => setStPreference(e.target.value)}>
-              <option value="Review before sync">Review before sync</option>
-              <option value="Automatic">Automatic</option>
-              <option value="Import to Rytsense only">Import to Rytsense only</option>
+              <option value="review_before_sync">Review before sync</option>
+              <option value="automatic">Automatic</option>
             </select>
 
             <p style={{ fontSize: '0.72rem', color: '#94a3b8', margin: '10px 0 16px 0', lineHeight: 1.4 }}>

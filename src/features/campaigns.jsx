@@ -26,6 +26,9 @@ export default function Campaigns() {
   const [campaignState, setCampaignState] = useState({ status: 'loading', items: [], error: null });
   const [inboundWorkflows, setInboundWorkflows] = useState([]);
   const [selectedCampaignId, setSelectedCampaignId] = useState(null);
+  // The list response's own `interested` field is never populated - it only comes from the
+  // per-campaign leads endpoint, fetched fresh whenever a campaign is opened.
+  const [selectedInterested, setSelectedInterested] = useState([]);
   const [showCreateCampaignModal, setShowCreateCampaignModal] = useState(false);
 
   // Inbound Workflow Wizard Form state
@@ -88,6 +91,16 @@ export default function Campaigns() {
 
   const campaigns = campaignState.items;
   const selectedCampaign = campaigns.find((c) => c.id === selectedCampaignId) || null;
+
+  useEffect(() => {
+    if (!selectedCampaignId) { setSelectedInterested([]); return; }
+    let active = true;
+    setSelectedInterested([]);
+    api(`/v1/leads/campaigns/${selectedCampaignId}`)
+      .then((data) => { if (active) setSelectedInterested(Array.isArray(data?.interested) ? data.interested : []); })
+      .catch(() => { if (active) setSelectedInterested([]); });
+    return () => { active = false; };
+  }, [selectedCampaignId]);
 
   if (!allowed) {
     return (
@@ -791,6 +804,7 @@ export default function Campaigns() {
                 <input
                   type="text"
                   placeholder="e.g. 120 past cooling repair inquiries"
+                  maxLength={64}
                   value={newCampaignAudience}
                   onChange={(e) => setNewCampaignAudience(e.target.value)}
                   style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
@@ -887,9 +901,9 @@ export default function Campaigns() {
                 <div style={{ fontWeight: 600, color: '#0f172a', fontSize: '0.88rem', marginBottom: '6px' }}>
                   Interested lead follow-up
                 </div>
-                {selectedCampaign.interested?.length ? (
+                {selectedInterested.length ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {selectedCampaign.interested.map((lead, idx) => (
+                    {selectedInterested.map((lead, idx) => (
                       <div key={idx} style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
                         <div style={{ fontWeight: 600, color: '#0f172a' }}>{lead.name}</div>
                         <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '2px' }}>{lead.summary || lead.interest}</div>

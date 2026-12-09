@@ -325,7 +325,7 @@ function Mine({ tick }) {
             head={['Billing Month', 'Extra Minutes Charge', 'Payment State']}
             rows={addons.map((a) => [
               monthLabel(a.month),
-              money(a.amount_minor, 'USD'),
+              money(a.amount_minor, a.currency || sub.currency),
               <span key={a.month}>
                 <Badge text={a.status} tone={a.status === 'completed' || a.status === 'paid' ? 'good' : a.error ? 'bad' : 'warn'} />
                 {a.error ? <small className="muted" style={{ display: 'block' }}>{a.error}</small> : null}
@@ -396,7 +396,7 @@ function PlanCard({ plan, currentPlanId, isAdmin, onChoose, busy }) {
         {isCurrent ? <Badge text="Current plan" tone="good" /> : null}
       </div>
       <p style={{ fontSize: '1.5rem', fontWeight: 'var(--font-weight-semibold)', margin: '4px 0' }}>
-        {plan.price_minor != null ? `${money(plan.price_minor, plan.currency || 'USD')}/mo` : 'Custom pricing'}
+        {plan.monthly_minor != null ? `${money(plan.monthly_minor, plan.currency || 'USD')}/mo` : 'Custom pricing'}
       </p>
       <p className="muted small">{plan.included_calls != null ? `${plan.included_calls} calls included` : 'Volume pricing for your call count'}</p>
       <p className="muted small">Extra calls are billed, never turned away.</p>
@@ -458,12 +458,13 @@ function Plans() {
 
   const { catalog, current } = state;
   const plans = catalog.plans || catalog.items || [];
-  const currentPlan = current.plan || null;
-  const usage = current.usage || {};
+  const currentPlanId = current.plan || null; // a plan id string, not an object
+  const currentPlan = plans.find((p) => p.id === currentPlanId) || null;
+  const usage = current.calls || {};
   const sub = current.subscription || {};
   const subStatus = sub.status || current.status;
   const [subLabel, subTone] = PLAN_SUB_STATUS[subStatus] || (subStatus ? [subStatus, 'neutral'] : [null, 'neutral']);
-  const usedShare = usage.limit ? usage.used / usage.limit : null;
+  const usedShare = usage.included ? usage.used / usage.included : null;
 
   // Show the server's own terms before sending anyone to PayPal; only open approve_url once they confirm.
   const choosePlan = async (planId) => {
@@ -541,22 +542,22 @@ function Plans() {
         <Note text="Free trial: 7 days, 10 calls, 1 minute per call." tone="info" />
       ) : null}
 
-      {usage.limit ? (
-        <p className="muted">{`${usage.used ?? 0} of ${usage.limit} calls used this period.`}</p>
+      {usage.included ? (
+        <p className="muted">{`${usage.used ?? 0} of ${usage.included} calls used this period.`}</p>
       ) : null}
       {usedShare !== null && usedShare >= 1 ? (
         <Note text="All included calls for this period are used. Extra calls are billed, never turned away." tone="bad" />
       ) : usedShare !== null && usedShare >= 0.8 ? (
         <Note text="You're near the included calls for this plan. Extra calls are billed." tone="warn" />
       ) : null}
-      {(current.warnings || []).map((w, i) => <Note key={i} text={w} tone="warn" />)}
+      {(current.warnings || []).map((w, i) => <Note key={i} text={w.text} tone={w.level === 'warning' ? 'warn' : 'neutral'} />)}
 
       <div className="plan-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px', margin: '16px 0' }}>
         {plans.map((plan) => (
           <PlanCard
             key={plan.id}
             plan={plan}
-            currentPlanId={currentPlan?.id}
+            currentPlanId={currentPlanId}
             isAdmin={isAdmin}
             onChoose={() => (plan.id === 'enterprise' ? setEnterpriseOpen(true) : choosePlan(plan.id))}
           />
@@ -572,10 +573,11 @@ function Plans() {
           <h3 style={{ fontSize: '0.92rem', fontWeight: 'var(--font-weight-semibold)', marginBottom: '8px' }}>Plan invoices</h3>
           <DataTable
             label="Plan invoices"
-            head={['Date', 'Amount', 'Status']}
+            head={['Date', 'Amount', 'Due', 'Status']}
             rows={invoices.map((inv) => [
               inv.created_at ? formatDateTime(inv.created_at) : '-',
-              money(inv.amount_minor, inv.currency || 'USD'),
+              money(inv.total_minor, inv.currency || 'USD'),
+              inv.due_minor ? money(inv.due_minor, inv.currency || 'USD') : '-',
               inv.status || '-',
             ])}
           />

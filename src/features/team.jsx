@@ -53,25 +53,17 @@ function personSubtitle(person) {
 }
 
 function personUser(person) {
-  if (person.login?.id) {
-    return {
-      id: person.login.id,
-      name: person.name,
-      email: person.email || person.login.email,
-      phone: person.phone || person.login.phone,
-      role: person.login.role || person.role || 'technician',
-    };
-  }
-  if (person.user_id || (person.id && person.login)) {
-    return {
-      id: person.user_id || person.id,
-      name: person.name,
-      email: person.email,
-      phone: person.phone,
-      role: person.role || 'technician',
-    };
-  }
-  return null;
+  // A technician's sign-in is keyed by login.user_id, not login.id - using the wrong field here
+  // is why Edit/Reset password 404 for technicians who have a sign-in.
+  const loginUserId = person.login?.user_id || person.user_id || (person.id && person.login ? person.id : null);
+  if (!loginUserId) return null;
+  return {
+    id: loginUserId,
+    name: person.name,
+    email: person.email || person.login?.email,
+    phone: person.phone || person.login?.phone,
+    role: person.login?.role || person.role || 'technician',
+  };
 }
 
 function personTech(person) {
@@ -134,14 +126,15 @@ function ExtensionsPanel({ active }) {
           <span className="rowmain">
             <strong>{[x.service, x.customer].filter(Boolean).join(' · ') || x.title || 'Time extension'}</strong>
             <small className="muted">
-              {[x.technician, x.technician_name].filter(Boolean).join('') || 'Technician'}
+              {x.technician?.name || 'Technician'}
               {x.reason ? ` · ${x.reason}` : ''}
-              {x.added_minutes != null ? ` · +${x.added_minutes} minutes` : ''}
+              {x.minutes != null ? ` · +${x.minutes} minutes` : ''}
             </small>
+            {x.warning ? <small className="muted team-status-detail">{x.warning}</small> : null}
           </span>
           <Badge
-            text={x.conflicts?.length ? 'Schedule conflict' : (x.label || 'Extended')}
-            tone={x.conflicts?.length ? 'warn' : 'good'}
+            text={x.warning ? 'Schedule conflict' : (x.label || 'Extended')}
+            tone={x.warning ? 'warn' : 'good'}
           />
         </div>
       )) : null}

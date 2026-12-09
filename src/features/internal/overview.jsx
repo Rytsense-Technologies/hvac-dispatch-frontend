@@ -6,11 +6,13 @@ import AdminTopBar from './adminTopBar.jsx';
 import { internalApi, InternalApiError } from '../../lib/internalApi.js';
 import { canInternal } from '../../app/internalSession.js';
 
+// Real outcome codes: booked, follow_up, escalated, completed, cancelled, no_request, no_answer.
 function outcomeBadgeClass(code) {
-  if (code === 'booked') return 'admin-badge--booked';
-  if (code === 'callback') return 'admin-badge--callback';
-  if (code === 'review') return 'admin-badge--review';
-  return 'admin-badge--failed';
+  if (code === 'booked' || code === 'completed') return `admin-badge--${code}`;
+  if (code === 'follow_up') return 'admin-badge--review';
+  if (code === 'escalated') return 'admin-badge--failed';
+  if (code === 'no_answer') return 'admin-badge--callback';
+  return ''; // cancelled, no_request, or anything else: neutral
 }
 
 function formatDuration(seconds) {
@@ -188,7 +190,7 @@ export default function PlatformOverview() {
                       <div>
                         <div className="admin-attention-title">{item.title}</div>
                         <div className="admin-attention-sub" style={item.severity === 'bad' ? { color: '#b91c1c' } : undefined}>
-                          {[item.company_name, item.detail].filter(Boolean).join(' · ')}
+                          {item.detail}
                         </div>
                       </div>
                       <button type="button" className="admin-action-btn" onClick={() => setInspectItem(item)}>
@@ -248,7 +250,7 @@ export default function PlatformOverview() {
                     </thead>
                     <tbody>
                       {recentConversations.map((call) => (
-                        <tr key={call.id}>
+                        <tr key={`${call.company_id}:${call.id}`}>
                           <td className="admin-td"><span className="admin-call-id">{call.id}</span></td>
                           <td className="admin-td">
                             {call.kind === 'call' ? (

@@ -448,8 +448,10 @@ function ChangePlanDialog({ company, onClose, onDone }) {
     setBusy(true);
     try {
       const body = { plan, state, reason: reason.trim() };
-      if (startedAt) body.started_at = startedAt;
-      if (trialEndsAt) body.trial_ends_at = trialEndsAt;
+      // A bare date (no time zone) is compared as a date-less value on the backend and can 500 -
+      // fixed server-side after its next deploy, but sending an explicit UTC midnight is safe now too.
+      if (startedAt) body.started_at = `${startedAt}T00:00:00Z`;
+      if (trialEndsAt) body.trial_ends_at = `${trialEndsAt}T00:00:00Z`;
       if (note.trim()) body.note = note.trim();
       if (plan === 'enterprise') {
         const limits = {};

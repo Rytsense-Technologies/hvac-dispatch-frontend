@@ -18,11 +18,13 @@ function formatDuration(seconds) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+// Real outcome codes: booked, follow_up, escalated, completed, cancelled, no_request, no_answer.
 function outcomeBadgeClass(code) {
-  if (code === 'booked') return 'admin-badge--booked';
-  if (code === 'callback') return 'admin-badge--callback';
-  if (code === 'review') return 'admin-badge--review';
-  return 'admin-badge--failed';
+  if (code === 'booked' || code === 'completed') return `admin-badge--${code}`;
+  if (code === 'follow_up') return 'admin-badge--review';
+  if (code === 'escalated') return 'admin-badge--failed';
+  if (code === 'no_answer') return 'admin-badge--callback';
+  return ''; // cancelled, no_request, or anything else: neutral
 }
 
 function CallDetail({ companyId, callId, onClose }) {
@@ -205,7 +207,7 @@ export default function CallsNumbers() {
                         <tr><td colSpan={7} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>{`No calls in ${PERIOD_LABEL[period] || period}.`}</td></tr>
                       ) : (
                         callItems.map((call) => (
-                          <tr key={call.id}>
+                          <tr key={`${call.company_id}:${call.id}`}>
                             <td className="admin-td"><span className="admin-call-id">{call.id}</span></td>
                             <td className="admin-td">
                               {call.kind === 'call' ? (

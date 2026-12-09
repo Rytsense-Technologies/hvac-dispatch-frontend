@@ -225,7 +225,8 @@ export function AssignDialog({ job, onClose, onDone }) {
 function FollowUpReview({ item, onClose, onDone }) {
   const [text, setText] = useState(item.proposed?.text || '');
   const isReply = item.kind === 'text_reply';
-  const approveLabel = (item.actions || []).find((a) => /send|approve/i.test(a)) || (isReply ? 'Send reply' : 'Mark handled');
+  // Each action is {id, label} - match and display the label, never the raw object.
+  const approveLabel = (item.actions || []).find((a) => /send|approve/i.test(a?.label || ''))?.label || (isReply ? 'Send reply' : 'Mark handled');
   const endpoints = followUpEndpoints(item);
 
   if (item.isSample) {

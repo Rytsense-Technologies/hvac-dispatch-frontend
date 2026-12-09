@@ -9,7 +9,7 @@ import { useEvery } from '../lib/hooks.js';
 import { Badge, Spinner, Note, Empty, ErrorBox, PageHeader, DataTable, Field, Select, Details, toast, Overlay, ActionButton, Button, StatGrid, Tabs } from '../components/index.js';
 
 const QUOTE_TONE = { draft: 'neutral', sent: 'info', accepted: 'good', declined: 'bad', expired: 'warn', void: 'bad' };
-const INVOICE_TONE = { draft: 'neutral', unpaid: 'info', partial: 'warn', overdue: 'bad', paid: 'good', void: 'bad' };
+const INVOICE_TONE = { draft: 'neutral', unpaid: 'info', partial: 'warn', overdue: 'bad', paid: 'good', void: 'bad', credited: 'info' };
 const METHODS = [['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card (in person)'], ['bank_transfer', 'Bank transfer'], ['cheque', 'Cheque'], ['other', 'Other']];
 
 const canWriteQuotes = () => can('dispatcher', 'admin');

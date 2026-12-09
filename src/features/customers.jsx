@@ -210,15 +210,23 @@ function CustomerDetail({ id, onClose }) {
 
 // ---------- import leads/customers (admin, dispatcher only) ----------
 
+// record_types is an object keyed by type (e.g. {contact: {...}, job: {...}}), not an array.
+function recordTypeEntries(meta) {
+  const types = meta?.record_types;
+  if (types && typeof types === 'object' && !Array.isArray(types)) return Object.entries(types);
+  if (Array.isArray(types)) return types.map((r) => [r.id, r]); // defensive: tolerate the old array shape too
+  return [];
+}
+
 function fieldsFor(meta, type) {
-  if (!meta) return [];
-  if (Array.isArray(meta.record_types)) return meta.record_types.find((r) => r.id === type)?.fields || [];
-  const list = (meta.fields && meta.fields[type]) || meta[type];
-  return Array.isArray(list) ? list : [];
+  const found = recordTypeEntries(meta).find(([id]) => id === type)?.[1];
+  const fields = found?.fields;
+  return Array.isArray(fields) ? fields : [];
 }
 
 function recordTypeOptions(meta) {
-  if (Array.isArray(meta?.record_types) && meta.record_types.length) return meta.record_types.map((r) => [r.id, r.label || r.id]);
+  const entries = recordTypeEntries(meta);
+  if (entries.length) return entries.map(([id, r]) => [id, r?.label || id]);
   return [['customers', 'Customers'], ['leads', 'Leads']];
 }
 
@@ -295,7 +303,7 @@ function ImportWizard({ onClose, reload, onImported }) {
           <div className="stack">
             {metaError ? <ErrorBox error={metaError} /> : null}
             {meta?.limits ? (
-              <Note tone="neutral" text={`At most ${meta.limits.max_size_mb ?? 2} MB and ${meta.limits.max_rows ?? 1000} rows. The first row must be the column names.${meta.note ? ` ${meta.note}` : ''}`} />
+              <Note tone="neutral" text={`At most ${meta.limits.max_megabytes ?? 2} MB and ${meta.limits.max_rows ?? 1000} rows. The first row must be the column names.${meta.note ? ` ${meta.note}` : ''}`} />
             ) : (
               <Note tone="neutral" text="At most 2 MB and 1,000 rows. The first row must be the column names." />
             )}

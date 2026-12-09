@@ -435,8 +435,17 @@ export default function Schedule() {
   }
 
   const openVisit = (visit) => {
-    const detailUrl = visit.api?.appointment || visit.api?.detail;
-    setSelectedVisit({ id: visit.job_id || visit.appointment_id, api: { detail: detailUrl } });
+    // Some rows are a job with no appointment at all - there is no /detail to load and no
+    // reschedule/cancel to offer, so don't open the appointment dialog for those (it would either
+    // 404 on load or let the buttons through to a 409/422). visit.api.detail is the full view
+    // (customer, technician, actions); visit.api.appointment is a shorter one - prefer /detail.
+    const hasAppointment = Boolean(visit.appointment_id || visit.api?.detail || visit.api?.appointment);
+    if (!hasAppointment) {
+      toast('This job has no scheduled appointment yet.');
+      return;
+    }
+    const detailUrl = visit.api?.detail || visit.api?.appointment;
+    setSelectedVisit({ id: visit.appointment_id || visit.job_id, api: { detail: detailUrl } });
   };
 
   const data = board.data;

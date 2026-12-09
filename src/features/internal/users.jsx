@@ -22,7 +22,7 @@ export default function UsersAccess() {
 
   useEffect(() => {
     if (!canRead) return;
-    internalApi('/companies', { params: { limit: 100 } })
+    internalApi('/companies', { params: { limit: 200 } })
       .then((data) => setCompanies(data.items || []))
       .catch(() => {});
   }, [canRead]);

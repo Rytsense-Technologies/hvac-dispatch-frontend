@@ -76,9 +76,13 @@ function ExceptionDetail({ id, onClose }) {
               <strong style={{ fontSize: '0.82rem', color: '#0f172a' }}>Facts</strong>
               <div style={{ marginTop: 6 }}>
                 {Object.entries(d.facts).map(([key, value]) => (
-                  <div key={key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: '#334155', padding: '2px 0' }}>
-                    <span style={{ color: '#64748b' }}>{key}</span>
-                    <span>{String(value)}</span>
+                  <div key={key} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: '0.82rem', color: '#334155', padding: '2px 0' }}>
+                    <span style={{ color: '#64748b', flexShrink: 0 }}>{key}</span>
+                    {value !== null && typeof value === 'object' ? (
+                      <pre style={{ margin: 0, fontSize: '0.78rem', textAlign: 'left', whiteSpace: 'pre-wrap' }}>{JSON.stringify(value, null, 2)}</pre>
+                    ) : (
+                      <span>{String(value)}</span>
+                    )}
                   </div>
                 ))}
               </div>

@@ -73,7 +73,7 @@ export default function InternalCampaigns() {
 
   useEffect(() => {
     if (!canRead) return;
-    internalApi('/companies', { params: { limit: 100 } }).then((data) => setCompanies(data.items || [])).catch(() => {});
+    internalApi('/companies', { params: { limit: 200 } }).then((data) => setCompanies(data.items || [])).catch(() => {});
   }, [canRead]);
 
   const load = () => {
@@ -146,7 +146,7 @@ export default function InternalCampaigns() {
                   <tr><td colSpan={4} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No campaigns found for the selected company scope.</td></tr>
                 ) : (
                   items.map((camp) => (
-                    <tr key={camp.id}>
+                    <tr key={`${camp.company_id}:${camp.id}`}>
                       <td className="admin-td">
                         <a href="#inspect" style={{ color: '#0f172a', fontWeight: 500, textDecoration: 'none' }} onClick={(e) => { e.preventDefault(); setSelected({ companyId: camp.company_id, campaignId: camp.id }); }}>
                           {camp.name || camp.id}

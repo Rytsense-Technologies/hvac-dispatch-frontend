@@ -21,7 +21,7 @@ function downloadBlob(blob, filename) {
 function CompanyFilter({ value, onChange }) {
   const [companies, setCompanies] = useState([]);
   useEffect(() => {
-    internalApi('/companies', { params: { limit: 100 } })
+    internalApi('/companies', { params: { limit: 200 } })
       .then((data) => setCompanies(data.items || []))
       .catch(() => setCompanies([]));
   }, []);
@@ -286,7 +286,7 @@ function SubscriptionsTab({ companyId }) {
               items.map((s) => (
                 <tr key={s.company_id || s.id}>
                   <td className="admin-td">{s.error ? <span className="note-line" role="alert">{s.name || s.company_id}: {s.error}</span> : (s.company_name || s.name)}</td>
-                  <td className="admin-td" style={{ color: '#334155' }}>{s.plan || ''}</td>
+                  <td className="admin-td" style={{ color: '#334155' }}>{s.plan_label || s.plan || ''}</td>
                   <td className="admin-td" style={{ color: '#334155' }}>{s.state || ''}</td>
                   <td className="admin-td" style={{ color: '#334155' }}>{s.renews_at ? new Date(s.renews_at).toLocaleDateString() : ''}</td>
                 </tr>
@@ -343,7 +343,7 @@ function InvoicesTab({ companyId, canManage }) {
               <tr><td colSpan={6} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No invoices found.</td></tr>
             ) : (
               items.map((inv) => (
-                <tr key={inv.id}>
+                <tr key={`${inv.company_id}:${inv.id}`}>
                   <td className="admin-td">{inv.error ? <span className="note-line" role="alert">{inv.name || inv.id}: {inv.error}</span> : (inv.company_name || '—')}</td>
                   <td className="admin-td">
                     <a href="#inspect" className="admin-company-link" onClick={(e) => { e.preventDefault(); setInspect({ companyId: inv.company_id, invoiceId: inv.id }); }}>{inv.number || inv.id}</a>
@@ -428,7 +428,7 @@ function RequestsTab({ canManage }) {
                 <tr><td colSpan={canManage ? 7 : 6} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No requests found.</td></tr>
               ) : (
                 items.map((r) => (
-                  <tr key={r.id}>
+                  <tr key={`${r.company}:${r.id}`}>
                     <td className="admin-td">{r.company_name || '—'}</td>
                     <td className="admin-td" style={{ color: '#334155' }}>{r.plan || ''}</td>
                     <td className="admin-td" style={{ color: '#334155' }}>

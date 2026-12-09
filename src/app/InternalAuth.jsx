@@ -132,11 +132,6 @@ export function InternalLoginScreen({ onSignedIn, message }) {
   );
 }
 
-// The 2FA code-entry step on its own, as a form fragment with no outer page chrome - reused both
-// by the step==='2fa' branch above (a direct /internal/login visit) and by the common login form
-// in App.jsx (which already did the password step itself, via the internal login endpoint, and
-// just needs this one step next - that form has its own <main>/page wrapper, so this can't embed
-// InternalLoginScreen's, which renders one of its own).
 export function InternalTwoFactorCodeForm({ challenge, message, onSignedIn, onStartOver }) {
   const [code, setCode] = useState('');
   const [text, setText] = useState(message || '');

@@ -670,7 +670,9 @@ export default function App() {
     setInternalPhase('checking');
     try {
       const data = await internalApi('/auth/me');
-      internalSession.staff = data;
+      // Merge, don't overwrite: /auth/me doesn't carry fields only the login reply sends (e.g.
+      // recovery_codes_left), and replacing the whole object would silently drop them on refresh.
+      internalSession.staff = { ...internalSession.staff, ...data };
       setInternalCsrf(data.csrf_token);
       setInternalPhase(data.must_set_up_two_factor ? 'needs2fa' : 'in');
     } catch (error) {

@@ -96,7 +96,7 @@ export default function InternalIntegrations() {
 
   useEffect(() => {
     if (!canRead) return;
-    internalApi('/companies', { params: { limit: 100 } }).then((data) => setCompanies(data.items || [])).catch(() => {});
+    internalApi('/companies', { params: { limit: 200 } }).then((data) => setCompanies(data.items || [])).catch(() => {});
   }, [canRead]);
 
   const load = () => {
