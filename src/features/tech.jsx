@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { api, setCsrf } from '../lib/api.js';
 import { session } from '../lib/session.js';
 import { formatDateTime, formatTime, formatDay, leaveRangeText, summarizeLeaveResult } from '../lib/format.js';
-import { toast, Dialog, Button, ActionButton, Spinner, Note } from '../components/index.js';
+import { toast, Dialog, Button, ActionButton, Spinner, Note, MicButton, VoiceComposer } from '../components/index.js';
 
 const PHOTO_KINDS = ['before', 'after', 'other'];
 const PHOTO_KIND_LABEL = { before: 'Before', after: 'After', other: 'Other' };
@@ -100,6 +100,17 @@ function blockerText(value) {
   return value.reason || value.text || value.note || JSON.stringify(value);
 }
 
+function voiceActionTypeLabel(type) {
+  return ACTION_LABELS[type] || String(type || '').replaceAll('_', ' ');
+}
+
+// Only a custom line's price is ever typed by hand (price-book prices always come from the price
+// book itself) - this turns that typed decimal string into minor units for the save body.
+function priceToMinor(text) {
+  const n = Number.parseFloat(text);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : 0;
+}
+
 // An unverified job's latitude/longitude are only an approximate stand-in - no pin or route from
 // them until the address is confirmed. Text-address search is always safe to show instead.
 function mapsHref(job) {
@@ -160,6 +171,32 @@ export default function TechPortal() {
   // Offline uploads kept in memory only (lost on reload); flushed once the browser reports 'online'.
   const pendingUploadsRef = useRef([]);
   const syncPendingPhotoCount = () => setPendingPhotoCount(pendingUploadsRef.current.length);
+
+  // Voice actions card (Part 2): a proposal (from /voice-actions) waiting to be ticked through and
+  // confirmed, and the results of the last confirm.
+  const [voiceProposal, setVoiceProposal] = useState(null);
+  const [voiceResults, setVoiceResults] = useState(null);
+  const [voiceConfirmBusy, setVoiceConfirmBusy] = useState(false);
+
+  // Job sheet (Parts 3-5): the sheet itself, the editable item/custom-line lists (seeded from the
+  // sheet's own lines on load, then added to from the price book, by voice, or by hand - PUT replaces
+  // the whole list, so these two arrays together are always the full, current set of lines).
+  const [jobSheet, setJobSheet] = useState({ status: 'idle' });
+  const [sheetItems, setSheetItems] = useState([]);
+  const [sheetCustomLines, setSheetCustomLines] = useState([]);
+  const [sheetNoCharge, setSheetNoCharge] = useState(false);
+  const [sheetNoChargeReason, setSheetNoChargeReason] = useState('');
+  const [sheetNote, setSheetNote] = useState('');
+  const [sheetSaving, setSheetSaving] = useState(false);
+  const [priceBookQuery, setPriceBookQuery] = useState('');
+  const [priceBookResults, setPriceBookResults] = useState([]);
+  const [sheetVoiceProposal, setSheetVoiceProposal] = useState(null);
+  const [customerViewOpen, setCustomerViewOpen] = useState(false);
+  const [approveName, setApproveName] = useState('');
+  const [approveBusy, setApproveBusy] = useState(false);
+  const [submitOfficeBusy, setSubmitOfficeBusy] = useState(false);
+  const [submitReasonOpen, setSubmitReasonOpen] = useState(false);
+  const [submitReason, setSubmitReason] = useState('');
 
   const [contactOpen, setContactOpen] = useState(false);
   const [officeMsg, setOfficeMsg] = useState('');
@@ -277,6 +314,27 @@ export default function TechPortal() {
     }
   };
 
+  // Hidden quietly on a 404 - JOB_SHEETS_ENABLED is off for this company.
+  const fetchJobSheet = async (id) => {
+    setJobSheet({ status: 'loading' });
+    try {
+      const sheet = await api(`/v1/tech/jobs/${id}/sheet`);
+      setJobSheet({ status: 'ready', data: sheet });
+      setSheetNote(sheet.note || '');
+      setSheetNoCharge(!!sheet.no_charge);
+      setSheetNoChargeReason(sheet.no_charge_reason || '');
+      setSheetItems((sheet.lines || []).filter((l) => !l.custom).map((l) => ({
+        item_id: l.item_id, code: l.code, description: l.description, unit: l.unit, quantity: String(l.quantity), unit_price_minor: l.unit_price_minor,
+      })));
+      setSheetCustomLines((sheet.lines || []).filter((l) => l.custom).map((l) => ({
+        description: l.description, quantity: String(l.quantity), price: (l.unit_price_minor / 100).toFixed(2),
+      })));
+    } catch (error) {
+      if (error.status === 404) setJobSheet({ status: 'hidden' });
+      else setJobSheet({ status: 'error', error });
+    }
+  };
+
   const openJob = (job) => {
     setNoteInput('');
     setAddressInput(job.address || '');
@@ -287,10 +345,20 @@ export default function TechPortal() {
     setBlockerEditOpen(false);
     setExtensionOpen(false);
     setExtensionReason('');
+    setVoiceProposal(null);
+    setVoiceResults(null);
+    setPriceBookQuery('');
+    setPriceBookResults([]);
+    setSheetVoiceProposal(null);
+    setCustomerViewOpen(false);
+    setApproveName('');
+    setSubmitReasonOpen(false);
+    setSubmitReason('');
     // Re-fetch fresh every time a job is opened, not just the first time - a signed S3 photo url
     // is only good for 5 minutes, so a stale cached list could show links that no longer work.
     fetchJobDetail(job.id);
     fetchJobPhotos(job.id);
+    fetchJobSheet(job.id);
   };
 
   const closeJobDialog = () => {
@@ -308,6 +376,18 @@ export default function TechPortal() {
     setExtensionReason('');
     chosenKindRef.current = null;
     pendingStepActionRef.current = null;
+    setVoiceProposal(null);
+    setVoiceResults(null);
+    setJobSheet({ status: 'idle' });
+    setSheetItems([]);
+    setSheetCustomLines([]);
+    setPriceBookQuery('');
+    setPriceBookResults([]);
+    setSheetVoiceProposal(null);
+    setCustomerViewOpen(false);
+    setApproveName('');
+    setSubmitReasonOpen(false);
+    setSubmitReason('');
   };
 
   // Returns true only on an immediate, successful upload - never for an offline-queued or failed one -
@@ -487,6 +567,192 @@ export default function TechPortal() {
     } finally {
       setActionBusy(null);
     }
+  };
+
+  // ---- Voice actions card (Part 2) ----
+
+  const proposeVoiceActions = async (text) => {
+    try {
+      const data = await api(`/v1/tech/jobs/${activeJobId}/voice-actions`, { method: 'POST', body: { text } });
+      setVoiceResults(null);
+      setVoiceProposal({
+        warnings: data.warnings || [],
+        actions: (data.actions || []).map((a) => ({ ...a, checked: true, text: a.text || '' })),
+      });
+      return true;
+    } catch (error) {
+      toast(error.message, 'bad');
+      return false;
+    }
+  };
+
+  const toggleVoiceAction = (id) => {
+    setVoiceProposal((p) => (p ? { ...p, actions: p.actions.map((a) => (a.id === id ? { ...a, checked: !a.checked } : a)) } : p));
+  };
+
+  const editVoiceActionText = (id, text) => {
+    setVoiceProposal((p) => (p ? { ...p, actions: p.actions.map((a) => (a.id === id ? { ...a, text } : a)) } : p));
+  };
+
+  const confirmVoiceActions = async () => {
+    if (!voiceProposal) return;
+    const ticked = voiceProposal.actions.filter((a) => a.checked);
+    if (!ticked.length) { toast('Tick at least one action.', 'warn'); return; }
+    setVoiceConfirmBusy(true);
+    try {
+      const pos = await getPositionQuick();
+      const body = {
+        actions: ticked.map((a) => ((a.type === 'note' || a.type === 'blocker') ? { id: a.id, type: a.type, text: a.text.trim() } : { id: a.id, type: a.type })),
+      };
+      if (pos) { body.latitude = pos.latitude; body.longitude = pos.longitude; body.accuracy_meters = pos.accuracy_meters; }
+      const result = await api(`/v1/tech/jobs/${activeJobId}/voice-actions/confirm`, { method: 'POST', body });
+      setVoiceResults(result);
+      setVoiceProposal(null);
+      await fetchJobDetail(activeJobId);
+      loadToday();
+    } catch (error) {
+      toast(error.message, 'bad');
+    } finally {
+      setVoiceConfirmBusy(false);
+    }
+  };
+
+  // ---- Job sheet (Parts 3-5) ----
+
+  const searchPriceBook = async (e) => {
+    e.preventDefault();
+    const q = priceBookQuery.trim();
+    if (!q) { setPriceBookResults([]); return; }
+    try {
+      const data = await api('/v1/tech/price-book', { params: { q, limit: 50 } });
+      setPriceBookResults(data.items || []);
+    } catch (error) {
+      if (error.status !== 404) toast(error.message, 'bad');
+    }
+  };
+
+  const addSheetItem = (item) => {
+    setSheetItems((prev) => {
+      if (prev.some((p) => p.item_id === item.id)) return prev;
+      if (prev.length + sheetCustomLines.length >= 100) { toast('A job sheet can have up to 100 items.', 'warn'); return prev; }
+      return [...prev, { item_id: item.id, code: item.code, description: item.name, unit: item.unit, quantity: '1', unit_price_minor: item.unit_price_minor }];
+    });
+  };
+
+  const updateSheetItemQty = (itemId, quantity) => setSheetItems((prev) => prev.map((p) => (p.item_id === itemId ? { ...p, quantity } : p)));
+  const removeSheetItem = (itemId) => setSheetItems((prev) => prev.filter((p) => p.item_id !== itemId));
+
+  const addCustomLine = () => {
+    if (sheetCustomLines.length >= 20) { toast('A job sheet can have up to 20 custom lines.', 'warn'); return; }
+    setSheetCustomLines((prev) => [...prev, { description: '', quantity: '1', price: '' }]);
+  };
+  const updateCustomLine = (index, patch) => setSheetCustomLines((prev) => prev.map((l, i) => (i === index ? { ...l, ...patch } : l)));
+  const removeCustomLine = (index) => setSheetCustomLines((prev) => prev.filter((_, i) => i !== index));
+
+  const proposeSheetVoiceItems = async (text) => {
+    try {
+      const data = await api(`/v1/tech/jobs/${activeJobId}/sheet/voice`, { method: 'POST', body: { text } });
+      setSheetVoiceProposal({
+        items: (data.items || []).map((it) => ({
+          ...it,
+          checked: it.status === 'picked',
+          chosenItem: it.status === 'picked' ? it.item : (it.choices && it.choices[0] ? it.choices[0].item : null),
+          quantity: String(it.quantity || '1'),
+        })),
+      });
+      return true;
+    } catch (error) {
+      toast(error.message, 'bad');
+      return false;
+    }
+  };
+
+  const toggleSheetVoiceItem = (index) => setSheetVoiceProposal((p) => (p ? { ...p, items: p.items.map((it, i) => (i === index ? { ...it, checked: !it.checked } : it)) } : p));
+  const chooseSheetVoiceItem = (index, item) => setSheetVoiceProposal((p) => (p ? { ...p, items: p.items.map((it, i) => (i === index ? { ...it, chosenItem: item } : it)) } : p));
+  const editSheetVoiceQty = (index, quantity) => setSheetVoiceProposal((p) => (p ? { ...p, items: p.items.map((it, i) => (i === index ? { ...it, quantity } : it)) } : p));
+
+  const mergeSheetVoiceItems = () => {
+    if (!sheetVoiceProposal) return;
+    const toAdd = sheetVoiceProposal.items.filter((it) => it.checked && it.chosenItem);
+    setSheetItems((prev) => {
+      const list = [...prev];
+      for (const it of toAdd) {
+        if (list.length + sheetCustomLines.length >= 100) break;
+        const existing = list.findIndex((p) => p.item_id === it.chosenItem.id);
+        if (existing >= 0) list[existing] = { ...list[existing], quantity: it.quantity };
+        else list.push({ item_id: it.chosenItem.id, code: it.chosenItem.code, description: it.chosenItem.name, unit: it.chosenItem.unit, quantity: it.quantity, unit_price_minor: it.chosenItem.unit_price_minor });
+      }
+      return list;
+    });
+    setSheetVoiceProposal(null);
+  };
+
+  const saveSheet = async () => {
+    if (sheetNoCharge && !sheetNoChargeReason.trim()) { toast('Give a reason for "Nothing to charge".', 'warn'); return; }
+    setSheetSaving(true);
+    try {
+      const body = {
+        items: sheetItems.map((it) => ({ item_id: it.item_id, quantity: Number(it.quantity) || 1 })),
+        custom: sheetCustomLines.filter((l) => l.description.trim()).map((l) => ({ description: l.description.trim(), quantity: Number(l.quantity) || 1, unit_price_minor: priceToMinor(l.price) })),
+        no_charge: sheetNoCharge,
+        no_charge_reason: sheetNoCharge ? sheetNoChargeReason.trim() : null,
+        note: sheetNote.trim(),
+        language: 'en',
+      };
+      const saved = await api(`/v1/tech/jobs/${activeJobId}/sheet`, { method: 'PUT', body });
+      setJobSheet({ status: 'ready', data: saved });
+      setSheetItems((saved.lines || []).filter((l) => !l.custom).map((l) => ({ item_id: l.item_id, code: l.code, description: l.description, unit: l.unit, quantity: String(l.quantity), unit_price_minor: l.unit_price_minor })));
+      setSheetCustomLines((saved.lines || []).filter((l) => l.custom).map((l) => ({ description: l.description, quantity: String(l.quantity), price: (l.unit_price_minor / 100).toFixed(2) })));
+      toast('Job sheet saved.');
+      if (saved.needs_new_approval) toast('The customer must approve again - the sheet changed since they last approved.', 'warn');
+    } catch (error) {
+      toast(error.message, 'bad');
+    } finally {
+      setSheetSaving(false);
+    }
+  };
+
+  // ---- Customer approves on this phone (Part 4) ----
+
+  const approveSheetAsCustomer = async () => {
+    const name = approveName.trim();
+    if (name.length < 2 || name.length > 120) { toast("Enter the customer's name (2-120 characters).", 'warn'); return; }
+    setApproveBusy(true);
+    try {
+      const updated = await api(`/v1/tech/jobs/${activeJobId}/sheet/approve`, { method: 'POST', body: { name, total_minor: jobSheet.data.total_minor } });
+      setJobSheet({ status: 'ready', data: updated });
+      setApproveName('');
+      setCustomerViewOpen(false);
+      toast('Approved.');
+    } catch (error) {
+      toast(error.message, 'bad');
+      await fetchJobSheet(activeJobId);
+    } finally {
+      setApproveBusy(false);
+    }
+  };
+
+  // ---- Send to office (Part 5) ----
+
+  const submitSheetToOffice = async (reason) => {
+    setSubmitOfficeBusy(true);
+    try {
+      const updated = await api(`/v1/tech/jobs/${activeJobId}/sheet/submit`, { method: 'POST', body: { reason: reason || null } });
+      setJobSheet({ status: 'ready', data: updated });
+      setSubmitReasonOpen(false);
+      setSubmitReason('');
+      toast('Sent to the office.');
+    } catch (error) {
+      toast(error.message, 'bad');
+    } finally {
+      setSubmitOfficeBusy(false);
+    }
+  };
+
+  const handleSendToOffice = () => {
+    const approvalOk = jobSheet.data?.customer_approval && jobSheet.data.customer_approval.still_valid;
+    if (!approvalOk) { setSubmitReasonOpen(true); return; }
+    submitSheetToOffice(null);
   };
 
   const handleSendOfficeNote = (e) => {
@@ -943,6 +1209,285 @@ export default function TechPortal() {
                   }) : null}
                 </div>
 
+                <div style={{ margin: '14px 0', borderTop: '1px solid #f1f5f9', paddingTop: 12 }}>
+                  <div className="tech-dialog-label" style={{ marginBottom: 8 }}>Voice actions</div>
+                  {!voiceProposal ? (
+                    <VoiceComposer
+                      path="/v1/tech/voice-notes/transcribe"
+                      placeholder="e.g. On my way, should be there in ten minutes"
+                      submitLabel="Suggest actions"
+                      onSubmit={proposeVoiceActions}
+                    />
+                  ) : (
+                    <div className="stack">
+                      {voiceProposal.actions.map((a) => (
+                        <div key={a.id} style={{ marginBottom: 8 }}>
+                          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: '0.85rem', color: '#334155' }}>
+                            <input type="checkbox" checked={a.checked} onChange={() => toggleVoiceAction(a.id)} style={{ marginTop: 3 }} />
+                            <span>{a.label}</span>
+                          </label>
+                          {(a.type === 'note' || a.type === 'blocker') && a.checked ? (
+                            <textarea
+                              rows={2}
+                              value={a.text}
+                              onChange={(e) => editVoiceActionText(a.id, e.target.value)}
+                              style={{ width: '100%', marginTop: 4, padding: '7px 10px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem', boxSizing: 'border-box', fontFamily: 'inherit', resize: 'vertical' }}
+                            />
+                          ) : null}
+                        </div>
+                      ))}
+                      {voiceProposal.warnings.map((w, i) => <p key={i} className="muted small">{w}</p>)}
+                      <div className="row" style={{ gap: 8 }}>
+                        <Button className="btn btn--primary btn--small" disabled={voiceConfirmBusy} onClick={confirmVoiceActions}>
+                          {voiceConfirmBusy ? 'Saving…' : 'Confirm'}
+                        </Button>
+                        <Button className="btn btn--outline btn--small" onClick={() => setVoiceProposal(null)}>Cancel</Button>
+                      </div>
+                    </div>
+                  )}
+                  {voiceResults ? (
+                    <div className="stack" style={{ marginTop: 8 }}>
+                      {voiceResults.results.map((r) => (
+                        r.status === 'applied' || r.status === 'already' ? (
+                          <Note key={r.id} tone="good" text={`${voiceActionTypeLabel(r.type)}: done`} />
+                        ) : r.status === 'in_progress' ? (
+                          <Note key={r.id} tone="warn" text="Still saving, check again in a moment." />
+                        ) : (
+                          <Note key={r.id} tone="bad" text={r.reason || 'Could not apply.'} />
+                        )
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+
+                {jobSheet.status === 'ready' ? (
+                  <div style={{ margin: '14px 0', borderTop: '1px solid #f1f5f9', paddingTop: 12 }}>
+                    <div className="tech-dialog-label" style={{ marginBottom: 8 }}>Job sheet</div>
+
+                    {jobSheet.data.status === 'draft' && jobSheet.data.office_note ? (
+                      <Note tone="warn" text={`The office sent this back: ${jobSheet.data.office_note}`} />
+                    ) : null}
+
+                    {jobSheet.data.status !== 'draft' ? (
+                      <>
+                        <Note tone="good" text={jobSheet.data.status === 'ready' ? 'Sent to the office.' : `Status: ${jobSheet.data.status}.`} />
+                        <ul className="tech-checklist" style={{ marginTop: 8 }}>
+                          {jobSheet.data.lines.map((l, i) => (
+                            <li key={i} className="tech-checklist-item">• {l.description} × {l.quantity}</li>
+                          ))}
+                        </ul>
+                        <p style={{ fontWeight: 600, marginTop: 8 }}>{jobSheet.data.total}</p>
+                      </>
+                    ) : (
+                      <>
+                        {sheetItems.map((it) => (
+                          <div key={it.item_id} className="row" style={{ gap: 8, alignItems: 'center', marginBottom: 6 }}>
+                            <span style={{ flex: 1, fontSize: '0.82rem' }}>{it.description}{it.code ? ` (${it.code})` : ''}</span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={it.quantity}
+                              onChange={(e) => updateSheetItemQty(it.item_id, e.target.value)}
+                              style={{ width: 56, padding: '5px 6px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                            />
+                            <Button className="btn btn--ghost btn--small" onClick={() => removeSheetItem(it.item_id)}>Remove</Button>
+                          </div>
+                        ))}
+
+                        {sheetCustomLines.map((l, i) => (
+                          <div key={i} className="row" style={{ gap: 8, alignItems: 'center', marginBottom: 6 }}>
+                            <input
+                              type="text"
+                              placeholder="Description"
+                              value={l.description}
+                              onChange={(e) => updateCustomLine(i, { description: e.target.value })}
+                              style={{ flex: 1, padding: '5px 8px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                            />
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={l.quantity}
+                              onChange={(e) => updateCustomLine(i, { quantity: e.target.value })}
+                              style={{ width: 48, padding: '5px 6px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                            />
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              placeholder="Price"
+                              value={l.price}
+                              onChange={(e) => updateCustomLine(i, { price: e.target.value })}
+                              style={{ width: 64, padding: '5px 6px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                            />
+                            <Button className="btn btn--ghost btn--small" onClick={() => removeCustomLine(i)}>Remove</Button>
+                          </div>
+                        ))}
+                        {sheetCustomLines.length ? <p className="muted small">The office will check custom-line prices.</p> : null}
+                        <Button className="btn btn--outline btn--small" onClick={addCustomLine} style={{ marginBottom: 10 }}>+ Add a custom line</Button>
+
+                        <form onSubmit={searchPriceBook} className="row" style={{ gap: 8, marginBottom: 8 }}>
+                          <input
+                            type="text"
+                            placeholder="Search the price book…"
+                            value={priceBookQuery}
+                            onChange={(e) => setPriceBookQuery(e.target.value)}
+                            style={{ flex: 1, padding: '7px 10px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.82rem', boxSizing: 'border-box' }}
+                          />
+                          <Button className="btn btn--outline btn--small" type="submit">Search</Button>
+                        </form>
+                        {priceBookResults.length ? (
+                          <div className="stack" style={{ marginBottom: 10 }}>
+                            {priceBookResults.map((item) => (
+                              <div key={item.id} className="row" style={{ gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
+                                <span style={{ fontSize: '0.82rem' }}>{item.name} · {item.price}</span>
+                                <Button className="btn btn--outline btn--small" onClick={() => addSheetItem(item)}>Add</Button>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {!sheetVoiceProposal ? (
+                          <VoiceComposer
+                            path="/v1/tech/voice-notes/transcribe"
+                            placeholder="e.g. Two capacitors and an hour of labour"
+                            submitLabel="Find items"
+                            onSubmit={proposeSheetVoiceItems}
+                          />
+                        ) : (
+                          <div className="stack">
+                            {sheetVoiceProposal.items.map((it, i) => (
+                              <div key={i} style={{ marginBottom: 6 }}>
+                                {it.status === 'not_found' ? (
+                                  <p className="muted small">"{it.said}" - not in the price book.</p>
+                                ) : (
+                                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem' }}>
+                                    <input type="checkbox" checked={it.checked} onChange={() => toggleSheetVoiceItem(i)} />
+                                    {it.status === 'choose' ? (
+                                      <select
+                                        value={it.chosenItem?.id || ''}
+                                        onChange={(e) => chooseSheetVoiceItem(i, (it.choices.find((c) => c.item.id === e.target.value) || {}).item || null)}
+                                        style={{ padding: '5px 6px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                                      >
+                                        {it.choices.map((c) => <option key={c.item.id} value={c.item.id}>{c.item.name} · {c.item.price}</option>)}
+                                      </select>
+                                    ) : (
+                                      <span>{it.chosenItem?.name} · {it.chosenItem?.price}</span>
+                                    )}
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={it.quantity}
+                                      onChange={(e) => editSheetVoiceQty(i, e.target.value)}
+                                      style={{ width: 48, padding: '5px 6px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                                    />
+                                  </label>
+                                )}
+                              </div>
+                            ))}
+                            <div className="row" style={{ gap: 8 }}>
+                              <Button className="btn btn--primary btn--small" onClick={mergeSheetVoiceItems}>Add ticked items</Button>
+                              <Button className="btn btn--outline btn--small" onClick={() => setSheetVoiceProposal(null)}>Cancel</Button>
+                            </div>
+                          </div>
+                        )}
+
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: '0.82rem' }}>
+                          <input type="checkbox" checked={sheetNoCharge} onChange={(e) => setSheetNoCharge(e.target.checked)} />
+                          Nothing to charge (warranty, callback…)
+                        </label>
+                        {sheetNoCharge ? (
+                          <textarea
+                            rows={2}
+                            placeholder="Reason"
+                            value={sheetNoChargeReason}
+                            onChange={(e) => setSheetNoChargeReason(e.target.value)}
+                            style={{ width: '100%', marginTop: 4, padding: '7px 10px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem', boxSizing: 'border-box', fontFamily: 'inherit', resize: 'vertical' }}
+                          />
+                        ) : null}
+
+                        <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', margin: '10px 0 6px' }}>
+                          Note for the office (customer doesn't see this)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={sheetNote}
+                          onChange={(e) => setSheetNote(e.target.value)}
+                          style={{ width: '100%', padding: '7px 10px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem', boxSizing: 'border-box', fontFamily: 'inherit', resize: 'vertical' }}
+                        />
+
+                        <p style={{ fontWeight: 600, marginTop: 10 }}>{jobSheet.data.total}</p>
+                        {jobSheet.data.needs_new_approval ? <Note tone="warn" text="Changing this means the customer must approve again." /> : null}
+
+                        <div className="row" style={{ gap: 8, marginTop: 8 }}>
+                          <Button className="btn btn--primary btn--small" disabled={sheetSaving} onClick={saveSheet}>{sheetSaving ? 'Saving…' : 'Save job sheet'}</Button>
+                        </div>
+                      </>
+                    )}
+
+                    {jobSheet.data.status === 'draft' ? (
+                      <div style={{ marginTop: 14, borderTop: '1px solid #f1f5f9', paddingTop: 12 }}>
+                        {jobSheet.data.customer_approval && jobSheet.data.customer_approval.still_valid ? (
+                          <Note tone="good" text={`Approved by ${jobSheet.data.customer_approval.name} · ${formatDateTime(jobSheet.data.customer_approval.at)}`} />
+                        ) : (
+                          <>
+                            <Button className="btn btn--outline btn--small" onClick={() => setCustomerViewOpen((v) => !v)}>
+                              {customerViewOpen ? 'Hide customer approval' : 'Customer approves on this phone'}
+                            </Button>
+                            {customerViewOpen ? (
+                              <div style={{ marginTop: 10, padding: 14, border: '1px solid #e2e8f0', borderRadius: 6, background: '#f8fafc' }}>
+                                <ul className="tech-checklist">
+                                  {jobSheet.data.lines.map((l, i) => (
+                                    <li key={i} className="tech-checklist-item" style={{ fontSize: '1rem' }}>• {l.description} × {l.quantity}</li>
+                                  ))}
+                                </ul>
+                                <p style={{ fontWeight: 700, fontSize: '1.1rem' }}>{jobSheet.data.total}</p>
+                                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: 6 }}>Type your name to approve</label>
+                                <input
+                                  type="text"
+                                  minLength={2}
+                                  maxLength={120}
+                                  value={approveName}
+                                  onChange={(e) => setApproveName(e.target.value)}
+                                  style={{ width: '100%', padding: '10px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.95rem', boxSizing: 'border-box', marginBottom: 8 }}
+                                />
+                                <Button className="btn btn--primary" disabled={approveBusy} onClick={approveSheetAsCustomer}>
+                                  {approveBusy ? 'Approving…' : 'Approve'}
+                                </Button>
+                              </div>
+                            ) : null}
+                          </>
+                        )}
+                      </div>
+                    ) : null}
+
+                    {jobSheet.data.status === 'draft' ? (
+                      <div style={{ marginTop: 12 }}>
+                        <Button className="btn btn--secondary btn--small" disabled={submitOfficeBusy} onClick={handleSendToOffice}>Send to office</Button>
+                        {submitReasonOpen ? (
+                          <div style={{ marginTop: 8 }}>
+                            <p className="muted small">The customer has not approved on site. Say why, so the office knows.</p>
+                            <textarea
+                              rows={2}
+                              maxLength={300}
+                              placeholder="e.g. Customer not home"
+                              value={submitReason}
+                              onChange={(e) => setSubmitReason(e.target.value)}
+                              style={{ width: '100%', padding: '7px 10px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.8rem', boxSizing: 'border-box', fontFamily: 'inherit', resize: 'vertical' }}
+                            />
+                            <div className="row" style={{ gap: 8, marginTop: 6 }}>
+                              <Button className="btn btn--primary btn--small" disabled={submitOfficeBusy || !submitReason.trim()} onClick={() => submitSheetToOffice(submitReason.trim())}>
+                                Send anyway
+                              </Button>
+                              <Button className="btn btn--outline btn--small" onClick={() => setSubmitReasonOpen(false)}>Cancel</Button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : jobSheet.status === 'error' ? (
+                  <div style={{ margin: '14px 0' }}><Note tone="bad" text={jobSheet.error.message} /></div>
+                ) : null}
+
                 <div style={{ margin: '14px 0' }}>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
                     Add a note (optional)
@@ -1060,11 +1605,13 @@ export default function TechPortal() {
                               >
                                 <option value={15}>15 minutes</option>
                                 <option value={30}>30 minutes</option>
-                                <option value={45}>45 minutes</option>
                                 <option value={60}>60 minutes</option>
+                                <option value={90}>90 minutes</option>
+                                <option value={120}>120 minutes</option>
                               </select>
                               <textarea
                                 rows={2}
+                                maxLength={300}
                                 value={extensionReason}
                                 onChange={(e) => setExtensionReason(e.target.value)}
                                 placeholder="Why more time is needed"

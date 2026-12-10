@@ -6,7 +6,8 @@ import { api } from '../lib/api.js';
 import { formatDateTime, formatDay, todayIn, parseMoney, parsePercent, formatMinor, minorToInput, bpsToInput, newKey } from '../lib/format.js';
 import { can } from '../lib/session.js';
 import { useEvery } from '../lib/hooks.js';
-import { Badge, Spinner, Note, Empty, ErrorBox, PageHeader, DataTable, Field, Select, Details, toast, Overlay, ActionButton, Button, StatGrid, Tabs } from '../components/index.js';
+import { Badge, Spinner, Note, Empty, ErrorBox, PageHeader, DataTable, Field, Select, Details, toast, Overlay, ActionButton, Button, StatGrid, Tabs, VoiceComposer } from '../components/index.js';
+import JobSheets from './jobSheets.jsx';
 
 const QUOTE_TONE = { draft: 'neutral', sent: 'info', accepted: 'good', declined: 'bad', expired: 'warn', void: 'bad' };
 const INVOICE_TONE = { draft: 'neutral', unpaid: 'info', partial: 'warn', overdue: 'bad', paid: 'good', void: 'bad', credited: 'info' };
@@ -178,6 +179,7 @@ export function QuotePanel({ id, reload, onClose }) {
   const [editing, setEditing] = useState(null);
   const [answering, setAnswering] = useState(null);
   const [invoiceId, setInvoiceId] = useState(null);
+  const [texts, setTexts] = useState({ status: 'idle', items: [] });
   const seq = useRef(0);
 
   const draw = useCallback(async (extraNode) => {
@@ -197,6 +199,18 @@ export function QuotePanel({ id, reload, onClose }) {
     await draw(extraNode);
   };
 
+  // A 404 here just means texting (BILLING_SMS_ENABLED) is off for this company - the button and
+  // "Texts sent" list both stay hidden quietly in that case, not just on the first load.
+  const loadTexts = useCallback(async () => {
+    try {
+      const data = await api(`/v1/billing/quotes/${id}/texts`);
+      setTexts({ status: 'ready', items: data.texts || [] });
+    } catch (error) {
+      setTexts({ status: error.status === 404 ? 'unavailable' : 'error', items: [] });
+    }
+  }, [id]);
+  useEffect(() => { loadTexts(); }, [loadTexts]);
+
   if (invoiceId) return <InvoicePanel id={invoiceId} reload={reload} onClose={onClose} />;
 
   const actions = [];
@@ -211,6 +225,11 @@ export function QuotePanel({ id, reload, onClose }) {
     if (q.status === 'sent' && canSend()) act('New link', 'btn--outline', async () => {
       const l = await api(`/v1/billing/quotes/${q.id}/link`, { method: 'POST', body: {} });
       await draw(<LinkBox title="New link (the old one no longer works)" url={l.acceptance_url} token={l.acceptance_token} kind="quotes" />);
+    });
+    if (q.status === 'sent' && canSend() && texts.status === 'ready') act('Text to customer', 'btn--outline', async () => {
+      const sent = await api(`/v1/billing/quotes/${q.id}/text`, { method: 'POST', body: {} });
+      toast(`Texted quote ${sent.number} to the phone ending ${sent.phone_suffix}.`);
+      await loadTexts();
     });
     if (q.status === 'sent' && canWriteQuotes()) {
       act('Customer said yes (by phone)', 'btn--outline', async () => setAnswering(true));
@@ -252,6 +271,13 @@ export function QuotePanel({ id, reload, onClose }) {
               <Details rows={[['Valid until', q.valid_until && formatDay(`${q.valid_until}T12:00:00Z`)], ['Created by', q.created_by], ['Sent', q.sent_at && `${formatDateTime(q.sent_at)} by ${q.sent_by}`],
                 ['Answered', q.responded_at && `${formatDateTime(q.responded_at)} · ${q.responded_by} (${q.responded_via === 'staff' ? 'recorded by staff' : 'customer link'})`],
                 ['What was said', q.response_note], ['Note for the customer', q.notes], ['Why void', q.void_reason], ['Discount', q.discount_minor ? `${formatMinor(q.discount_minor, q.currency)} (${q.discount_percent}%)` : '']]} />
+              {texts.status === 'ready' && texts.items.length ? (
+                <>
+                  <h3>Texts sent</h3>
+                  <DataTable label="Texts sent" head={['Purpose', 'Status', 'Phone', 'Sent by']}
+                    rows={texts.items.map((t) => [t.purpose, <Badge text={t.status} tone={t.status === 'sent' ? 'good' : t.status === 'failed' ? 'bad' : 'neutral'} />, t.phone_suffix ? `•••• ${t.phone_suffix}` : '-', t.sent_by])} />
+                </>
+              ) : null}
               {actions.length ? <div className="row wrap">{actions}</div> : null}
             </>
           )}
@@ -330,6 +356,7 @@ export function InvoicePanel({ id, reload, onClose }) {
   const [extra, setExtra] = useState(null);
   const [paying, setPaying] = useState(null);
   const [refunding, setRefunding] = useState(null);
+  const [texts, setTexts] = useState({ status: 'idle', items: [] });
   const seq = useRef(0);
 
   const draw = useCallback(async (extraNode) => {
@@ -346,6 +373,17 @@ export function InvoicePanel({ id, reload, onClose }) {
   useEffect(() => { draw(); return () => { seq.current += 1; }; }, [draw]);
   const refresh = async (extraNode) => { reload(); await draw(extraNode); };
 
+  // Same quiet-hide-on-404 probe as QuotePanel: a 404 here means BILLING_SMS_ENABLED is off.
+  const loadTexts = useCallback(async () => {
+    try {
+      const data = await api(`/v1/billing/invoices/${id}/texts`);
+      setTexts({ status: 'ready', items: data.texts || [] });
+    } catch (error) {
+      setTexts({ status: error.status === 404 ? 'unavailable' : 'error', items: [] });
+    }
+  }, [id]);
+  useEffect(() => { loadTexts(); }, [loadTexts]);
+
   const actions = [];
   const act = (label, cls, fn) => actions.push(<ActionButton key={label} className={`btn ${cls}`} action={fn}>{label}</ActionButton>);
   if (inv) {
@@ -353,6 +391,11 @@ export function InvoicePanel({ id, reload, onClose }) {
       const issued = await api(`/v1/billing/invoices/${inv.id}/issue`, { method: 'POST', body: {} });
       toast(`Invoice ${issued.number} issued. Copy the customer's link below.`);
       await refresh(<LinkBox title="Link for the customer to see the invoice and pay" url={issued.pay_url} token={issued.pay_token} kind="invoices" />);
+    });
+    if (inv.status === 'issued' && canSend() && texts.status === 'ready') act('Text to customer', 'btn--outline', async () => {
+      const sent = await api(`/v1/billing/invoices/${inv.id}/text`, { method: 'POST', body: {} });
+      toast(`Texted invoice ${sent.number} to the phone ending ${sent.phone_suffix}.`);
+      await loadTexts();
     });
     if (inv.status === 'issued' && canTakePayment()) {
       act('Record a payment received', 'btn--primary', async () => setPaying(inv));
@@ -393,6 +436,13 @@ export function InvoicePanel({ id, reload, onClose }) {
               <LinesTable doc={inv} />
               <Details rows={[['Paid so far', formatMinor(inv.paid_minor, inv.currency)], ['Balance', <strong>{inv.balance}</strong>], ['Due', inv.due_date && formatDay(`${inv.due_date}T12:00:00Z`)],
                 ['Issued', inv.issued_at && `${formatDateTime(inv.issued_at)} by ${inv.issued_by}`], ['Paid in full', inv.paid_at && formatDateTime(inv.paid_at)], ['Note', inv.notes], ['Why void', inv.void_reason]]} />
+              {texts.status === 'ready' && texts.items.length ? (
+                <>
+                  <h3>Texts sent</h3>
+                  <DataTable label="Texts sent" head={['Purpose', 'Status', 'Phone', 'Sent by']}
+                    rows={texts.items.map((t) => [t.purpose, <Badge text={t.status} tone={t.status === 'sent' ? 'good' : t.status === 'failed' ? 'bad' : 'neutral'} />, t.phone_suffix ? `•••• ${t.phone_suffix}` : '-', t.sent_by])} />
+                </>
+              ) : null}
               {payments.length ? (
                 <>
                   <h3>Payments</h3>
@@ -453,6 +503,162 @@ function NewQuoteDialog({ onContinue, onClose }) {
   );
 }
 
+// ---- speak an invoice or quote (voice-draft) ----
+
+const DOCUMENT_OPTIONS = [['invoice', 'Invoice'], ['quote', 'Quote']];
+
+// One voice-picked item: 'picked' = ticked row with an editable quantity, 'choose' = pick one of
+// a few price-book candidates, 'not_found' = shown for information only, never sent to the backend.
+function VoiceItemRow({ it, onChange }) {
+  if (it.status === 'not_found') {
+    return (
+      <div className="row wrap" style={{ gap: 8, opacity: 0.7 }}>
+        <Badge text="Not in the price book" tone="warn" />
+        <span>{it.said}</span>
+      </div>
+    );
+  }
+  if (it.status === 'choose') {
+    return (
+      <div className="row wrap" style={{ gap: 8 }}>
+        <input type="checkbox" checked={it.ticked} onChange={(e) => onChange({ ticked: e.target.checked })} aria-label={`Use "${it.said}"`} />
+        <span>{it.said}</span>
+        <Select
+          options={[['', 'Choose…'], ...it.choices.map((c) => [c.item.id, c.item.name])]}
+          value={it.chosenId || ''}
+          onChange={(e) => onChange({ chosenId: e.target.value })}
+          aria-label={`Which item for "${it.said}"`}
+        />
+        <input type="text" value={it.quantity} onChange={(e) => onChange({ quantity: e.target.value })} inputMode="decimal" className="narrow" aria-label="Quantity" />
+      </div>
+    );
+  }
+  return (
+    <div className="row wrap" style={{ gap: 8 }}>
+      <input type="checkbox" checked={it.ticked} onChange={(e) => onChange({ ticked: e.target.checked })} aria-label={`Use ${it.item?.name}`} />
+      <span>{it.item?.name}</span>
+      <input type="text" value={it.quantity} onChange={(e) => onChange({ quantity: e.target.value })} inputMode="decimal" className="narrow" aria-label="Quantity" />
+    </div>
+  );
+}
+
+function VoiceInvoiceDialog({ onClose, onCreated }) {
+  const [step, setStep] = useState('record'); // 'record' | 'review'
+  const [items, setItems] = useState([]);
+  const [pickedTotal, setPickedTotal] = useState('');
+  const [date, setDate] = useState(todayIn());
+  const [jobOptions, setJobOptions] = useState([['', 'Loading…']]);
+  const [jobId, setJobId] = useState('');
+  const [jobHint, setJobHint] = useState('');
+  const [jobsReady, setJobsReady] = useState(false);
+  const [document_, setDocument] = useState('invoice');
+  const [notes, setNotes] = useState('');
+  const [error, setError] = useState('');
+  const [suggestQuote, setSuggestQuote] = useState(false);
+  const jobSeq = useRef(0);
+
+  useEffect(() => {
+    if (step !== 'review') return;
+    jobSeq.current += 1;
+    const mine = jobSeq.current;
+    setJobsReady(false);
+    (async () => {
+      try {
+        const { jobs: list } = await api('/v1/dispatch/jobs', { params: { date, limit: 500 } });
+        if (mine !== jobSeq.current) return;
+        const done = list.filter((j) => j.progress === 'completed');
+        const opts = done.length ? done.map((j) => [j.id, `${j.service_type || 'Job'} · ${j.customer_name || 'customer'} · ${j.technician_name || ''}`]) : [['', 'No finished job on this day']];
+        setJobOptions(opts);
+        setJobId(opts[0][0]);
+        setJobHint(done.length ? '' : 'Pick another day, or finish the visit first.');
+        setJobsReady(!!done.length);
+      } catch (e) {
+        if (mine === jobSeq.current) setJobHint(e.message);
+      }
+    })();
+    return () => { jobSeq.current += 1; };
+  }, [step, date]);
+
+  const handleWords = async (text) => {
+    try {
+      const data = await api('/v1/billing/voice-draft', { method: 'POST', body: { text } });
+      setItems((data.items || []).map((it) => ({
+        ...it,
+        ticked: it.status === 'picked',
+        chosenId: it.status === 'choose' && it.choices?.length ? it.choices[0].item.id : null,
+      })));
+      setPickedTotal(data.picked_total || '');
+      setStep('review');
+      return true;
+    } catch (e) {
+      toast(e.message, 'bad');
+      return false;
+    }
+  };
+
+  const patchItem = (target, patch) => setItems((all) => all.map((it) => (it === target ? { ...it, ...patch } : it)));
+
+  const buildLineItems = () => items
+    .filter((it) => it.ticked && it.status !== 'not_found')
+    .map((it) => ({ item_id: it.status === 'choose' ? it.chosenId : it.item?.id, quantity: Number(it.quantity) }))
+    .filter((it) => it.item_id);
+
+  const confirm = async (doc) => {
+    setError('');
+    setSuggestQuote(false);
+    const lineItems = buildLineItems();
+    if (!jobId) { setError('Pick the finished job this is for.'); return; }
+    if (!lineItems.length) { setError('Tick at least one item.'); return; }
+    try {
+      const created = await api('/v1/billing/voice-draft/confirm', {
+        method: 'POST',
+        body: { job_id: jobId, document: doc, items: lineItems, extra_lines: [], language: 'en', notes: notes.trim() || null },
+      });
+      toast(doc === 'invoice' ? 'Invoice drafted.' : 'Quote drafted.');
+      onClose();
+      onCreated(created, doc);
+    } catch (e) {
+      if (doc === 'invoice' && /quote/i.test(e.message)) { setError(e.message); setSuggestQuote(true); }
+      else setError(e.message);
+    }
+  };
+
+  if (step === 'record') {
+    return (
+      <Overlay title="Create by voice" onClose={onClose}>
+        <div className="stack">
+          <p className="muted">Say what was used, e.g. "replaced two capacitors and one hour labour".</p>
+          <VoiceComposer path="/v1/voice-notes/transcribe" submitLabel="Pick items" onSubmit={handleWords} />
+        </div>
+      </Overlay>
+    );
+  }
+
+  return (
+    <Overlay title="Create by voice" wide onClose={onClose}>
+      <div className="stack">
+        <div className="grid2">
+          <Field label="Day of the job"><input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Day of the job" /></Field>
+          <Field label="Job"><Select options={jobOptions} value={jobId} onChange={(e) => setJobId(e.target.value)} aria-label="Job" /></Field>
+        </div>
+        {jobHint ? <p className="muted">{jobHint}</p> : null}
+        <div className="stack">
+          {items.length ? items.map((it, i) => <VoiceItemRow key={i} it={it} onChange={(patch) => patchItem(it, patch)} />) : <Empty text="Nothing was understood." />}
+        </div>
+        {pickedTotal ? <p className="muted">{`Picked so far: ${pickedTotal}`}</p> : null}
+        <Field label="Make a"><Select options={DOCUMENT_OPTIONS} value={document_} onChange={(e) => setDocument(e.target.value)} aria-label="Document type" /></Field>
+        <Field label="Note for the customer (optional)"><textarea rows={2} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+        <p className="note note--bad" role="alert" hidden={!error}>{error}</p>
+        <div className="row wrap" style={{ justifyContent: 'flex-end' }}>
+          {suggestQuote ? <Button className="btn btn--outline" onClick={() => confirm('quote')}>Switch to Quote</Button> : null}
+          <Button className="btn btn--outline" onClick={() => setStep('record')}>Record again</Button>
+          <Button className="btn btn--primary" disabled={!jobsReady} onClick={() => confirm(document_)}>{document_ === 'invoice' ? 'Create the invoice' : 'Create the quote'}</Button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
 // ---- the page ----
 
 const quoteOptions = [['', 'Any status'], ['draft', 'Draft'], ['sent', 'Sent'], ['accepted', 'Accepted'], ['declined', 'Declined'], ['expired', 'Expired'], ['void', 'Void']];
@@ -466,7 +672,7 @@ export default function Billing() {
   const [summary, setSummary] = useState(null);
   const [list, setList] = useState({ loading: true });
   const [tick, setTick] = useState(0);
-  const [view, setView] = useState(null); // { kind: 'new' | 'editor' | 'quote' | 'invoice', ... }
+  const [view, setView] = useState(null); // { kind: 'new' | 'editor' | 'quote' | 'invoice' | 'voice', ... }
   const summarySeq = useRef(0);
   const listSeq = useRef(0);
 
@@ -490,6 +696,7 @@ export default function Billing() {
   }, [tick]);
 
   useEffect(() => {
+    if (tab === 'job-sheets') return undefined;
     listSeq.current += 1;
     const mine = listSeq.current;
     setList({ loading: true });
@@ -535,19 +742,25 @@ export default function Billing() {
     <>
       <PageHeader title="Billing" subtitle="Quotes the customer agrees to, invoices for finished work, and the money received.">
         {canWriteQuotes() ? <Button className="btn btn--primary" onClick={() => setView({ kind: 'new' })}>New quote</Button> : null}
+        {canWriteQuotes() ? <Button className="btn btn--outline" onClick={() => setView({ kind: 'voice' })}>Create by voice</Button> : null}
       </PageHeader>
       {summary ? <StatGrid items={[['Invoiced (30 days)', summary.invoiced.total], ['Collected (net)', summary.collected.net], ['Still owed', summary.outstanding.balance], ['Overdue', summary.overdue.balance],
         ['Quotes accepted', summary.quotes.accept_rate === null ? '-' : `${Math.round(summary.quotes.accept_rate * 100)}%`], ['Payments to review', summary.payments_needing_review]]} /> : null}
-      <Tabs options={[['quotes', 'Quotes'], ['invoices', 'Invoices']]} value={tab} onChange={(id) => { setTab(id); setStatus(''); setOverdue(false); }} />
-      <div className="toolbar">
-        <Select options={tab === 'quotes' ? quoteOptions : invoiceOptions} value={overdue ? 'overdue' : status} aria-label="Status"
-          onChange={(e) => { const isOverdue = e.target.value === 'overdue'; setOverdue(isOverdue); setStatus(isOverdue ? '' : e.target.value); }} />
-      </div>
-      <div>{listBody}</div>
+      <Tabs options={[['quotes', 'Quotes'], ['invoices', 'Invoices'], ['job-sheets', 'Job sheets']]} value={tab} onChange={(id) => { setTab(id); setStatus(''); setOverdue(false); }} />
+      {tab === 'job-sheets' ? <JobSheets /> : (
+        <>
+          <div className="toolbar">
+            <Select options={tab === 'quotes' ? quoteOptions : invoiceOptions} value={overdue ? 'overdue' : status} aria-label="Status"
+              onChange={(e) => { const isOverdue = e.target.value === 'overdue'; setOverdue(isOverdue); setStatus(isOverdue ? '' : e.target.value); }} />
+          </div>
+          <div>{listBody}</div>
+        </>
+      )}
       {view?.kind === 'new' ? <NewQuoteDialog onClose={closeView} onContinue={(jobId) => setView({ kind: 'editor', jobId })} /> : null}
       {view?.kind === 'editor' ? <QuoteEditor jobId={view.jobId} currency={currency} onClose={closeView} onSaved={(q) => { reloadAll(); openQuote(q.id); }} /> : null}
       {view?.kind === 'quote' ? <QuotePanel key={view.id} id={view.id} reload={reloadAll} onClose={closeView} /> : null}
       {view?.kind === 'invoice' ? <InvoicePanel key={view.id} id={view.id} reload={reloadAll} onClose={closeView} /> : null}
+      {view?.kind === 'voice' ? <VoiceInvoiceDialog onClose={closeView} onCreated={(doc, kind) => { reloadAll(); setView({ kind, id: doc.id }); }} /> : null}
     </>
   );
 }
