@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { formatDateTime, reasonText, short } from '../lib/format.js';
 import { can } from '../lib/session.js';
+import { MicButton } from '../components/MicButton.jsx';
 import {
   Badge,
   Spinner,
@@ -67,8 +68,61 @@ const SUGGESTED_ACTIONS = [
 ];
 
 // The preview of a change: confirming sends it to Approvals, where a different person decides it.
+// A change the coworker prepared itself (create a campaign, place a call...): Confirm does it at once, no Approvals step.
+function DirectConfirmationBox({ confirmation }) {
+  const [done, setDone] = useState(null);
+
+  if (done) {
+    return (
+      <div className={`note ${done.placed === false ? 'note--warn' : 'note--good'} stack`} style={{ gap: '8px' }}>
+        <div className="row" style={{ alignItems: 'center', gap: '8px' }}>
+          <Badge text={done.placed === false ? 'Not done' : 'Done'} tone={done.placed === false ? 'bad' : 'good'} />
+          <span style={{ fontWeight: 'var(--font-weight-medium)' }}>{done.message || 'Done.'}</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (can('dispatcher', 'admin')) {
+    return (
+      <div className="chat-preview-box">
+        <h4>
+          <Icon name="attention" />
+          <span>{confirmation.title || 'Confirm this change'}</span>
+        </h4>
+        <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text)' }}>{confirmation.summary}</p>
+        {confirmation.requires_tap ? (
+          <p className="muted small" style={{ margin: 0 }}>This reaches many people, so it needs the button — saying “yes” is not enough.</p>
+        ) : (
+          <p className="muted small" style={{ margin: 0 }}>Press Confirm, or reply “yes”. Reply “no” to cancel.</p>
+        )}
+        <div style={{ marginTop: '4px' }}>
+          <ActionButton
+            className="btn btn--primary btn--small"
+            action={async () => {
+              const r = await api(`/v1/copilot/actions/${confirmation.action_id}/confirm`, { method: 'POST' });
+              setDone(r);
+              toast(r.message || 'Done.');
+            }}
+          >
+            Confirm
+          </ActionButton>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="note note--neutral">
+      A dispatcher or administrator can confirm this.
+    </div>
+  );
+}
+
 function ConfirmationBox({ confirmation }) {
   const [submitted, setSubmitted] = useState(null);
+
+  if (confirmation.approval === false) return <DirectConfirmationBox confirmation={confirmation} />;
 
   if (submitted) {
     return (
@@ -232,6 +286,44 @@ function ResultView({ data, names }) {
             ? `Assigned to ${name(data.technician_id)}${data.scheduled_at ? ` at ${formatDateTime(data.scheduled_at)}` : ''}`
             : 'No technician assigned yet'}
         </p>
+      </div>,
+    );
+  }
+
+  if (data.contacts && data.contacts.length) {
+    parts.push(
+      <div key="contacts" style={{ marginTop: '10px' }}>
+        <small className="muted" style={{ display: 'block', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.04em', fontSize: '0.74rem' }}>
+          People Found ({data.contacts.length})
+        </small>
+        <DataTable
+          head={['Name', 'Type', 'Phone', 'Details']}
+          rows={data.contacts.map((c) => [
+            <span key={`${c.type}-${c.id}`} style={{ fontWeight: 'var(--font-weight-medium)' }}>{c.name}</span>,
+            c.type === 'lead' ? 'Lead' : 'Customer',
+            c.phone || '—',
+            c.type === 'lead' ? (c.status || '—') : (c.address || '—'),
+          ])}
+        />
+      </div>,
+    );
+  }
+
+  if (data.campaigns && data.campaigns.length) {
+    parts.push(
+      <div key="campaigns" style={{ marginTop: '10px' }}>
+        <small className="muted" style={{ display: 'block', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.04em', fontSize: '0.74rem' }}>
+          Campaigns ({data.campaigns.length})
+        </small>
+        <DataTable
+          head={['Campaign', 'Status', 'Audience', 'Progress']}
+          rows={data.campaigns.map((c) => [
+            <span key={c.id} style={{ fontWeight: 'var(--font-weight-medium)' }}>{c.name}</span>,
+            <Badge key={`cs-${c.id}`} text={c.status} tone={c.status === 'active' ? 'good' : 'neutral'} />,
+            c.audience || '—',
+            c.progress || '—',
+          ])}
+        />
       </div>,
     );
   }
@@ -476,6 +568,15 @@ export default function Copilot() {
               onChange={(e) => setText(e.target.value)}
               disabled={waiting}
             />
+            {can('dispatcher', 'approver', 'admin') ? (
+              // speak instead of typing: the words go into the box, the person reads them and presses Send (a misheard word never confirms anything)
+              <MicButton
+                endpoint="/v1/voice-notes/transcribe"
+                label="Speak"
+                disabled={waiting}
+                onText={(t) => setText((old) => (old.trim() ? `${old.trim()} ${t}` : t).slice(0, 4000))}
+              />
+            ) : null}
             <button
               type="submit"
               className="action"

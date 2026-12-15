@@ -4,6 +4,7 @@ import { Dialog, Button, toast } from '../../components/index.js';
 import AdminTopBar from './adminTopBar.jsx';
 import { internalApi, internalDownload } from '../../lib/internalApi.js';
 import { canInternal } from '../../app/internalSession.js';
+import { UsageTab, CompanyBillingDialog } from './billingUsage.jsx';
 
 const PAGE_SIZE = 20;
 
@@ -245,7 +246,7 @@ function SummaryKpis({ summary }) {
   );
 }
 
-function SubscriptionsTab({ companyId }) {
+function SubscriptionsTab({ companyId, onOpenCompany }) {
   const [list, setList] = useState({ status: 'loading' });
 
   const load = () => {
@@ -285,7 +286,9 @@ function SubscriptionsTab({ companyId }) {
             ) : (
               items.map((s) => (
                 <tr key={s.company_id || s.id}>
-                  <td className="admin-td">{s.error ? <span className="note-line" role="alert">{s.name || s.company_id}: {s.error}</span> : (s.company_name || s.name)}</td>
+                  <td className="admin-td">{s.error ? <span className="note-line" role="alert">{s.name || s.company_id}: {s.error}</span> : (onOpenCompany && s.company_id
+                    ? <a href="#company" className="admin-company-link" onClick={(e) => { e.preventDefault(); onOpenCompany(s.company_id); }}>{s.company_name || s.name}</a>
+                    : (s.company_name || s.name))}</td>
                   <td className="admin-td" style={{ color: '#334155' }}>{s.plan_label || s.plan || ''}</td>
                   <td className="admin-td" style={{ color: '#334155' }}>{s.state || ''}</td>
                   <td className="admin-td" style={{ color: '#334155' }}>{s.renews_at ? new Date(s.renews_at).toLocaleDateString() : ''}</td>
@@ -463,6 +466,8 @@ export default function InternalBilling() {
   const [companyId, setCompanyId] = useState('');
   const [tab, setTab] = useState('subscriptions');
   const [summary, setSummary] = useState({ status: 'loading' });
+  const [openCompany, setOpenCompany] = useState(null); // company id whose billing details are open
+  const [inspect, setInspect] = useState(null); // {companyId, invoiceId} opened from the company's billing details
   const canManage = canInternal('billing.manage');
 
   const loadSummary = () => {
@@ -507,14 +512,21 @@ export default function InternalBilling() {
       <div className="admin-card">
         <div className="row" style={{ gap: 8, marginBottom: 14, borderBottom: '1px solid #f1f5f9' }}>
           <button type="button" className={`admin-action-btn ${tab === 'subscriptions' ? 'admin-nav-item--on' : ''}`} onClick={() => setTab('subscriptions')}>Subscriptions</button>
+          <button type="button" className={`admin-action-btn ${tab === 'usage' ? 'admin-nav-item--on' : ''}`} onClick={() => setTab('usage')}>Usage</button>
           <button type="button" className={`admin-action-btn ${tab === 'invoices' ? 'admin-nav-item--on' : ''}`} onClick={() => setTab('invoices')}>Invoices</button>
           <button type="button" className={`admin-action-btn ${tab === 'requests' ? 'admin-nav-item--on' : ''}`} onClick={() => setTab('requests')}>Requests</button>
         </div>
 
-        {tab === 'subscriptions' ? <SubscriptionsTab companyId={companyId} /> : null}
+        {tab === 'subscriptions' ? <SubscriptionsTab companyId={companyId} onOpenCompany={setOpenCompany} /> : null}
+        {tab === 'usage' ? <UsageTab companyId={companyId} onOpenCompany={setOpenCompany} /> : null}
         {tab === 'invoices' ? <InvoicesTab companyId={companyId} canManage={canManage} /> : null}
         {tab === 'requests' ? <RequestsTab canManage={canManage} /> : null}
       </div>
+
+      {openCompany ? <CompanyBillingDialog key={openCompany} companyId={openCompany} onClose={() => setOpenCompany(null)} onInspectInvoice={setInspect} /> : null}
+      {inspect ? (
+        <InvoiceDetail companyId={inspect.companyId} invoiceId={inspect.invoiceId} canManage={canManage} onClose={() => setInspect(null)} onChanged={loadSummary} />
+      ) : null}
     </div>
   );
 }
