@@ -1,5 +1,5 @@
 // Super-admin (Internal Control) Billing - wired to the real /internal/v1/billing API.
-import { Fragment, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Dialog, Button, toast } from '../../components/index.js';
 import AdminTopBar from './adminTopBar.jsx';
 import { internalApi, internalDownload } from '../../lib/internalApi.js';
@@ -39,27 +39,6 @@ function moneyLabel(amount_minor, currency) {
   const amount = (amount_minor / 100).toFixed(2);
   return `${currency ? currency.toUpperCase() + ' ' : '$'}${amount}`;
 }
-
-// AI usage cost is already a plain USD number (not minor units) - unlike moneyLabel above.
-function usdLabel(amount) {
-  if (amount === undefined || amount === null) return null;
-  return `$${amount.toFixed(2)}`;
-}
-
-function formatTokens(count) {
-  if (count === undefined || count === null) return '—';
-  if (count >= 1000000) return `${(count / 1000000).toFixed(1)}M`;
-  if (count >= 1000) return `${(count / 1000).toFixed(1)}K`;
-  return String(count);
-}
-
-const AI_SOURCE_LABELS = {
-  voice_calls: 'Phone calls',
-  coworker_chat: 'Office coworker',
-  tech_coworker: 'Technician coworker',
-  ai_tasks: 'Background AI',
-  coworker_voice: 'Live voice',
-};
 
 // UI action kind -> the API's path segment. "mark-paid" is kept as the internal/UI kind name;
 // the API itself answers "Not found" on anything but POST .../paid.
@@ -483,144 +462,6 @@ function RequestsTab({ canManage }) {
   );
 }
 
-// AI cost line, reused for the top summary and each company row: cost when prices are set,
-// otherwise total tokens plus a hint that prices need to be set on the server.
-function AiCostValue({ ai }) {
-  if (!ai) return <span style={{ color: '#64748b' }}>—</span>;
-  const cost = usdLabel(ai.estimated_cost_usd);
-  if (cost) return <span>{cost}</span>;
-  return (
-    <span title="Set the AI prices to see cost.">
-      {formatTokens((ai.input_tokens || 0) + (ai.output_tokens || 0))} tokens
-      <span className="muted small" style={{ marginLeft: 6 }}>Set the AI prices to see cost.</span>
-    </span>
-  );
-}
-
-function AiSourceBreakdown({ bySource }) {
-  const entries = Object.entries(bySource || {});
-  if (entries.length === 0) return <p className="muted small" style={{ margin: '8px 14px' }}>No AI usage recorded.</p>;
-  return (
-    <div className="admin-table-wrap" style={{ margin: '0 14px 10px 14px' }}>
-      <table className="admin-table">
-        <thead>
-          <tr>
-            <th className="admin-th">SOURCE</th>
-            <th className="admin-th">REQUESTS</th>
-            <th className="admin-th">INPUT TOKENS</th>
-            <th className="admin-th">CACHED TOKENS</th>
-            <th className="admin-th">OUTPUT TOKENS</th>
-            <th className="admin-th">COST</th>
-          </tr>
-        </thead>
-        <tbody>
-          {entries.map(([key, v]) => (
-            <tr key={key}>
-              <td className="admin-td">{AI_SOURCE_LABELS[key] || key}</td>
-              <td className="admin-td" style={{ color: '#334155' }}>{v?.requests ?? 0}</td>
-              <td className="admin-td" style={{ color: '#334155' }}>{formatTokens(v?.input_tokens)}</td>
-              <td className="admin-td" style={{ color: '#334155' }}>{formatTokens(v?.cached_tokens)}</td>
-              <td className="admin-td" style={{ color: '#334155' }}>{formatTokens(v?.output_tokens)}</td>
-              <td className="admin-td" style={{ color: '#334155' }}>{usdLabel(v?.estimated_cost_usd) || '—'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-const SORTERS = {
-  company: (a, b) => (a.company_name || '').localeCompare(b.company_name || ''),
-  requests: (a, b) => (a.ai?.requests || 0) - (b.ai?.requests || 0),
-  cost: (a, b) => (a.ai?.estimated_cost_usd ?? -1) - (b.ai?.estimated_cost_usd ?? -1),
-};
-
-function UsageTab({ companyId }) {
-  const [state, setState] = useState({ status: 'loading' });
-  const [expanded, setExpanded] = useState(null); // company id currently expanded, or null
-  const [sort, setSort] = useState({ key: 'company', dir: 1 });
-
-  const load = () => {
-    setState((s) => ({ ...s, status: 'loading' }));
-    internalApi('/billing/usage', { params: { company: companyId || undefined } })
-      .then((data) => setState({ status: 'ready', data }))
-      .catch((error) => setState({ status: 'error', error }));
-  };
-
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [companyId]);
-
-  if (state.status === 'loading') return <p className="muted" style={{ padding: '24px 14px' }}>Loading…</p>;
-  if (state.status === 'error') return (
-    <div className="stack" style={{ padding: '24px 14px' }}>
-      <p className="note-line" role="alert">{state.error.message}</p>
-      <Button className="btn btn--outline btn--small" onClick={load}>Retry</Button>
-    </div>
-  );
-
-  const data = state.data;
-  const items = [...(data.items || [])].sort((a, b) => SORTERS[sort.key](a, b) * sort.dir);
-  const toggleSort = (key) => setSort((s) => (s.key === key ? { key, dir: -s.dir } : { key, dir: 1 }));
-  const sortArrow = (key) => (sort.key === key ? (sort.dir === 1 ? ' ▲' : ' ▼') : '');
-
-  return (
-    <>
-      <div className="admin-kpi-grid" style={{ marginBottom: 14 }}>
-        <div className="admin-kpi-card">
-          <div className="admin-kpi-label">AI cost</div>
-          <div className="admin-kpi-val" style={{ fontSize: '1.1rem' }}><AiCostValue ai={data.ai} /></div>
-        </div>
-        <div className="admin-kpi-card">
-          <div className="admin-kpi-label">AI requests</div>
-          <div className="admin-kpi-val">{data.ai?.requests ?? '—'}</div>
-        </div>
-      </div>
-
-      <div className="admin-table-wrap">
-        <table className="admin-table">
-          <thead>
-            <tr>
-              <th className="admin-th" style={{ cursor: 'pointer' }} onClick={() => toggleSort('company')}>COMPANY{sortArrow('company')}</th>
-              <th className="admin-th" style={{ cursor: 'pointer' }} onClick={() => toggleSort('requests')}>AI REQUESTS{sortArrow('requests')}</th>
-              <th className="admin-th" style={{ cursor: 'pointer' }} onClick={() => toggleSort('cost')}>AI COST{sortArrow('cost')}</th>
-              <th className="admin-th"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.length === 0 ? (
-              <tr><td colSpan={4} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No usage found.</td></tr>
-            ) : (
-              items.map((item) => (
-                <Fragment key={item.company_id}>
-                  <tr>
-                    <td className="admin-td">{item.company_name || item.company_id}</td>
-                    <td className="admin-td" style={{ color: '#334155' }}>{item.ai?.requests ?? '—'}</td>
-                    <td className="admin-td" style={{ color: '#334155' }}><AiCostValue ai={item.ai} /></td>
-                    <td className="admin-td" style={{ textAlign: 'right' }}>
-                      {item.ai ? (
-                        <button type="button" className="admin-action-btn" onClick={() => setExpanded(expanded === item.company_id ? null : item.company_id)}>
-                          {expanded === item.company_id ? 'Hide' : 'Details'}
-                        </button>
-                      ) : null}
-                    </td>
-                  </tr>
-                  {expanded === item.company_id && item.ai ? (
-                    <tr>
-                      <td colSpan={4} style={{ padding: 0 }}>
-                        <AiSourceBreakdown bySource={item.ai.by_source} />
-                      </td>
-                    </tr>
-                  ) : null}
-                </Fragment>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-    </>
-  );
-}
-
 export default function InternalBilling() {
   const [companyId, setCompanyId] = useState('');
   const [tab, setTab] = useState('subscriptions');
@@ -674,14 +515,12 @@ export default function InternalBilling() {
           <button type="button" className={`admin-action-btn ${tab === 'usage' ? 'admin-nav-item--on' : ''}`} onClick={() => setTab('usage')}>Usage</button>
           <button type="button" className={`admin-action-btn ${tab === 'invoices' ? 'admin-nav-item--on' : ''}`} onClick={() => setTab('invoices')}>Invoices</button>
           <button type="button" className={`admin-action-btn ${tab === 'requests' ? 'admin-nav-item--on' : ''}`} onClick={() => setTab('requests')}>Requests</button>
-          <button type="button" className={`admin-action-btn ${tab === 'usage' ? 'admin-nav-item--on' : ''}`} onClick={() => setTab('usage')}>Usage</button>
         </div>
 
         {tab === 'subscriptions' ? <SubscriptionsTab companyId={companyId} onOpenCompany={setOpenCompany} /> : null}
         {tab === 'usage' ? <UsageTab companyId={companyId} onOpenCompany={setOpenCompany} /> : null}
         {tab === 'invoices' ? <InvoicesTab companyId={companyId} canManage={canManage} /> : null}
         {tab === 'requests' ? <RequestsTab canManage={canManage} /> : null}
-        {tab === 'usage' ? <UsageTab companyId={companyId} /> : null}
       </div>
 
       {openCompany ? <CompanyBillingDialog key={openCompany} companyId={openCompany} onClose={() => setOpenCompany(null)} onInspectInvoice={setInspect} /> : null}

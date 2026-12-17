@@ -31,6 +31,10 @@ function liveSuggestionChips() {
       ? [{ label: 'Show pending approvals', question: 'Show pending approvals' }]
       : []),
     { label: 'Show open problems', question: 'Show open problems' },
+    { label: 'Create a campaign', question: 'Create a campaign' },
+    { label: 'Call a customer back', question: 'Call a customer back' },
+    { label: 'Find a customer', question: 'Find a customer' },
+    { label: 'Show campaigns', question: 'Show campaigns' },
   ];
 }
 
@@ -68,14 +72,11 @@ const SUGGESTED_ACTIONS = [
   },
 ];
 
-<<<<<<< HEAD
 // The preview of a change. `approval` tells whether confirming sends it to Approvals for a different
-// person to decide (scheduling changes) or applies it right away (e.g. a customer-detail fix, payment
-// reminders) - title/summary are the backend's own words for what this specific action does, so a new
-// ability never has to be taught to this card: it just needs to set them.
-=======
-// The preview of a change: confirming sends it to Approvals, where a different person decides it.
-// A change the coworker prepared itself (create a campaign, place a call...): Confirm does it at once, no Approvals step.
+// person to decide (scheduling changes) or applies it right away (create a campaign, place a call,
+// a customer-detail fix, payment reminders...) - see DirectConfirmationBox for the latter.
+// title/summary are the backend's own words for what this specific action does, so a new ability
+// never has to be taught to this card: it just needs to set them.
 function DirectConfirmationBox({ confirmation }) {
   const [done, setDone] = useState(null);
 
@@ -126,10 +127,8 @@ function DirectConfirmationBox({ confirmation }) {
   );
 }
 
->>>>>>> 6c2c22c3e81745f31e0cb5054353d67435ae16d2
 function ConfirmationBox({ confirmation }) {
   const [submitted, setSubmitted] = useState(null);
-  const sentToApprovals = confirmation.approval !== false;
 
   if (confirmation.approval === false) return <DirectConfirmationBox confirmation={confirmation} />;
 
@@ -137,20 +136,16 @@ function ConfirmationBox({ confirmation }) {
     return (
       <div className="note note--good stack" style={{ gap: '8px' }}>
         <div className="row" style={{ alignItems: 'center', gap: '8px' }}>
-          <Badge text={submitted.status || (sentToApprovals ? 'Waiting' : 'Done')} tone="good" />
+          <Badge text={submitted.status || 'Waiting'} tone="good" />
           <span style={{ fontWeight: 'var(--font-weight-medium)' }}>
-            {sentToApprovals
-              ? 'Live Approvals proposal submitted. A different person must review and approve it before any booking changes.'
-              : 'Done.'}
+            Live Approvals proposal submitted. A different person must review and approve it before any booking changes.
           </span>
         </div>
-        {sentToApprovals ? (
-          <div>
-            <a href="/approvals" className="btn btn--outline btn--small">
-              Open Approvals Queue →
-            </a>
-          </div>
-        ) : null}
+        <div>
+          <a href="/approvals" className="btn btn--outline btn--small">
+            Open Approvals Queue →
+          </a>
+        </div>
       </div>
     );
   }
@@ -160,12 +155,10 @@ function ConfirmationBox({ confirmation }) {
       <div className="chat-preview-box">
         <h4>
           <Icon name="attention" />
-          <span>{confirmation.title || 'Action Preview: Confirmation Required'}</span>
+          <span>Action Preview: Confirmation Required</span>
         </h4>
         <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text)' }}>
-          {confirmation.summary || (sentToApprovals
-            ? 'This preview is connected to your workspace. Confirming will POST a live Approvals proposal that another person must approve before any schedule change is booked.'
-            : 'This preview is connected to your workspace. Confirming applies it right away.')}
+          This preview is connected to your workspace. Confirming will POST a live Approvals proposal that another person must approve before any schedule change is booked.
         </p>
         <div style={{ marginTop: '4px' }}>
           <ActionButton
@@ -173,10 +166,10 @@ function ConfirmationBox({ confirmation }) {
             action={async () => {
               const r = await api(`/v1/copilot/actions/${confirmation.action_id}/confirm`, { method: 'POST' });
               setSubmitted(r);
-              toast(sentToApprovals ? 'Live Approvals proposal submitted. A different person must approve it.' : 'Confirmed.');
+              toast('Live Approvals proposal submitted. A different person must approve it.');
             }}
           >
-            {sentToApprovals ? 'Confirm — submit live Approvals proposal' : 'Confirm'}
+            Confirm — submit live Approvals proposal
           </ActionButton>
         </div>
       </div>

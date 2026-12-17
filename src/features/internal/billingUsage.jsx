@@ -1,11 +1,79 @@
 // Super-admin Billing: usage by company (calls and minutes, plan use, extra calls, estimated invoice) and one company's billing details.
 // Read-only: the invoice actions stay in the invoice dialog of billing.jsx (opened through onInspectInvoice).
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Dialog, Button } from '../../components/index.js';
 import { internalApi } from '../../lib/internalApi.js';
 
 const PERIODS = [['24h', 'Last 24 hours'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['90d', 'Last 90 days']];
 const SORTS = [['calls', 'Most calls'], ['percent', 'Highest plan use'], ['extra', 'Highest extra charge'], ['name', 'Company name']];
+
+// AI usage cost (requests/tokens by Claude on this company's behalf) is additive to the usage
+// response above - a plain USD number (not minor units), unlike the call/invoice money fields.
+function usdLabel(amount) {
+  if (amount === undefined || amount === null) return null;
+  return `$${amount.toFixed(2)}`;
+}
+
+function formatTokens(count) {
+  if (count === undefined || count === null) return '—';
+  if (count >= 1000000) return `${(count / 1000000).toFixed(1)}M`;
+  if (count >= 1000) return `${(count / 1000).toFixed(1)}K`;
+  return String(count);
+}
+
+const AI_SOURCE_LABELS = {
+  voice_calls: 'Phone calls',
+  coworker_chat: 'Office coworker',
+  tech_coworker: 'Technician coworker',
+  ai_tasks: 'Background AI',
+  coworker_voice: 'Live voice',
+};
+
+// Cost when prices are set on the server, otherwise total tokens plus a hint that they need to be.
+function AiCostValue({ ai }) {
+  if (!ai) return <span style={{ color: '#64748b' }}>—</span>;
+  const cost = usdLabel(ai.estimated_cost_usd);
+  if (cost) return <span>{cost}</span>;
+  return (
+    <span title="Set the AI prices to see cost.">
+      {formatTokens((ai.input_tokens || 0) + (ai.output_tokens || 0))} tokens
+      <span className="muted small" style={{ marginLeft: 6 }}>Set the AI prices to see cost.</span>
+    </span>
+  );
+}
+
+function AiSourceBreakdown({ bySource }) {
+  const entries = Object.entries(bySource || {});
+  if (entries.length === 0) return <p className="muted small" style={{ margin: '8px 14px' }}>No AI usage recorded.</p>;
+  return (
+    <div className="admin-table-wrap" style={{ margin: '0 14px 10px 14px' }}>
+      <table className="admin-table">
+        <thead>
+          <tr>
+            <th className="admin-th">SOURCE</th>
+            <th className="admin-th">REQUESTS</th>
+            <th className="admin-th">INPUT TOKENS</th>
+            <th className="admin-th">CACHED TOKENS</th>
+            <th className="admin-th">OUTPUT TOKENS</th>
+            <th className="admin-th">COST</th>
+          </tr>
+        </thead>
+        <tbody>
+          {entries.map(([key, v]) => (
+            <tr key={key}>
+              <td className="admin-td">{AI_SOURCE_LABELS[key] || key}</td>
+              <td className="admin-td" style={{ color: '#334155' }}>{v?.requests ?? 0}</td>
+              <td className="admin-td" style={{ color: '#334155' }}>{formatTokens(v?.input_tokens)}</td>
+              <td className="admin-td" style={{ color: '#334155' }}>{formatTokens(v?.cached_tokens)}</td>
+              <td className="admin-td" style={{ color: '#334155' }}>{formatTokens(v?.output_tokens)}</td>
+              <td className="admin-td" style={{ color: '#334155' }}>{usdLabel(v?.estimated_cost_usd) || '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 const label = { fontSize: '0.78rem', color: '#64748b' };
 const value = { fontWeight: 600, color: '#0f172a' };
@@ -57,6 +125,7 @@ export function UsageTab({ companyId, onOpenCompany }) {
   const [period, setPeriod] = useState('30d');
   const [sort, setSort] = useState('calls');
   const [list, setList] = useState({ status: 'loading' });
+  const [expanded, setExpanded] = useState(null); // company id whose AI usage breakdown is open
 
   const load = () => {
     setList((s) => ({ ...s, status: 'loading' }));
@@ -98,6 +167,8 @@ export function UsageTab({ companyId, onOpenCompany }) {
           <div className="admin-kpi-card"><div className="admin-kpi-label">Minutes</div><div className="admin-kpi-val">{data.minutes}</div></div>
           <div className="admin-kpi-card"><div className="admin-kpi-label">Near the limit (80%+)</div><div className="admin-kpi-val" style={{ color: data.near_limit ? '#c2410c' : undefined }}>{data.near_limit}</div></div>
           <div className="admin-kpi-card"><div className="admin-kpi-label">Over the plan</div><div className="admin-kpi-val" style={{ color: data.over_plan ? '#b91c1c' : undefined }}>{data.over_plan}</div></div>
+          <div className="admin-kpi-card"><div className="admin-kpi-label">AI cost</div><div className="admin-kpi-val" style={{ fontSize: '1.1rem' }}><AiCostValue ai={data.ai} /></div></div>
+          <div className="admin-kpi-card"><div className="admin-kpi-label">AI requests</div><div className="admin-kpi-val">{data.ai?.requests ?? '—'}</div></div>
         </div>
       ) : null}
 
@@ -124,33 +195,54 @@ export function UsageTab({ companyId, onOpenCompany }) {
                 <th className="admin-th">EXTRA CALLS</th>
                 <th className="admin-th">EXTRA CHARGE</th>
                 <th className="admin-th">EST. INVOICE</th>
+                <th className="admin-th">AI REQUESTS</th>
+                <th className="admin-th">AI COST</th>
+                <th className="admin-th"></th>
               </tr>
             </thead>
             <tbody>
               {items.length === 0 ? (
-                <tr><td colSpan={10} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No companies found.</td></tr>
+                <tr><td colSpan={13} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>No companies found.</td></tr>
               ) : items.map((r) => (
-                <tr key={r.company_id}>
-                  <td className="admin-td">
-                    <a href="#company" className="admin-company-link" onClick={(e) => { e.preventDefault(); onOpenCompany(r.company_id); }}>{r.company_name}</a>
-                  </td>
-                  <td className="admin-td" style={{ color: '#334155' }}>{r.managed ? (r.plan_label || r.plan) : <span className="muted">No plan</span>}{r.state ? <div className="muted small">{r.state}</div> : null}</td>
-                  <td className="admin-td" style={{ color: '#334155' }}>{r.calls}</td>
-                  <td className="admin-td" style={{ color: '#334155' }}>{r.minutes}</td>
-                  <td className="admin-td" style={{ color: '#334155' }}>{r.avg_call_minutes !== null && r.avg_call_minutes !== undefined ? `${r.avg_call_minutes} min` : '—'}</td>
-                  <td className="admin-td" style={{ color: '#334155' }}>{r.inbound_calls} / {r.outbound_calls}</td>
-                  <td className="admin-td" style={{ color: '#334155' }}>
-                    {r.managed ? (
-                      <>
-                        <UseBar pct={r.plan_calls?.percent} />
-                        {r.plan_calls?.included !== null && r.plan_calls?.included !== undefined ? <div className="muted small">{r.plan_calls.used} of {r.plan_calls.included} calls</div> : null}
-                      </>
-                    ) : '—'}
-                  </td>
-                  <td className="admin-td" style={{ color: r.plan_calls?.extra ? '#b91c1c' : '#334155' }}>{r.plan_calls?.extra || 0}</td>
-                  <td className="admin-td" style={{ color: r.extra_minor ? '#b91c1c' : '#334155' }}>{r.extra_text || '—'}</td>
-                  <td className="admin-td" style={{ color: '#334155' }}>{r.estimated_total_text || '—'}</td>
-                </tr>
+                <Fragment key={r.company_id}>
+                  <tr>
+                    <td className="admin-td">
+                      <a href="#company" className="admin-company-link" onClick={(e) => { e.preventDefault(); onOpenCompany(r.company_id); }}>{r.company_name}</a>
+                    </td>
+                    <td className="admin-td" style={{ color: '#334155' }}>{r.managed ? (r.plan_label || r.plan) : <span className="muted">No plan</span>}{r.state ? <div className="muted small">{r.state}</div> : null}</td>
+                    <td className="admin-td" style={{ color: '#334155' }}>{r.calls}</td>
+                    <td className="admin-td" style={{ color: '#334155' }}>{r.minutes}</td>
+                    <td className="admin-td" style={{ color: '#334155' }}>{r.avg_call_minutes !== null && r.avg_call_minutes !== undefined ? `${r.avg_call_minutes} min` : '—'}</td>
+                    <td className="admin-td" style={{ color: '#334155' }}>{r.inbound_calls} / {r.outbound_calls}</td>
+                    <td className="admin-td" style={{ color: '#334155' }}>
+                      {r.managed ? (
+                        <>
+                          <UseBar pct={r.plan_calls?.percent} />
+                          {r.plan_calls?.included !== null && r.plan_calls?.included !== undefined ? <div className="muted small">{r.plan_calls.used} of {r.plan_calls.included} calls</div> : null}
+                        </>
+                      ) : '—'}
+                    </td>
+                    <td className="admin-td" style={{ color: r.plan_calls?.extra ? '#b91c1c' : '#334155' }}>{r.plan_calls?.extra || 0}</td>
+                    <td className="admin-td" style={{ color: r.extra_minor ? '#b91c1c' : '#334155' }}>{r.extra_text || '—'}</td>
+                    <td className="admin-td" style={{ color: '#334155' }}>{r.estimated_total_text || '—'}</td>
+                    <td className="admin-td" style={{ color: '#334155' }}>{r.ai?.requests ?? '—'}</td>
+                    <td className="admin-td" style={{ color: '#334155' }}><AiCostValue ai={r.ai} /></td>
+                    <td className="admin-td" style={{ textAlign: 'right' }}>
+                      {r.ai ? (
+                        <button type="button" className="admin-action-btn" onClick={() => setExpanded(expanded === r.company_id ? null : r.company_id)}>
+                          {expanded === r.company_id ? 'Hide' : 'AI detail'}
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                  {expanded === r.company_id && r.ai ? (
+                    <tr>
+                      <td colSpan={13} style={{ padding: 0 }}>
+                        <AiSourceBreakdown bySource={r.ai.by_source} />
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
               ))}
             </tbody>
           </table>
