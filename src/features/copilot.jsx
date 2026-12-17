@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { formatDateTime, reasonText, short } from '../lib/format.js';
 import { can } from '../lib/session.js';
+import { CoworkerVoiceButton } from './coworkerVoice.jsx';
 import {
   Badge,
   Spinner,
@@ -66,24 +67,32 @@ const SUGGESTED_ACTIONS = [
   },
 ];
 
-// The preview of a change: confirming sends it to Approvals, where a different person decides it.
+// The preview of a change. `approval` tells whether confirming sends it to Approvals for a different
+// person to decide (scheduling changes) or applies it right away (e.g. a customer-detail fix, payment
+// reminders) - title/summary are the backend's own words for what this specific action does, so a new
+// ability never has to be taught to this card: it just needs to set them.
 function ConfirmationBox({ confirmation }) {
   const [submitted, setSubmitted] = useState(null);
+  const sentToApprovals = confirmation.approval !== false;
 
   if (submitted) {
     return (
       <div className="note note--good stack" style={{ gap: '8px' }}>
         <div className="row" style={{ alignItems: 'center', gap: '8px' }}>
-          <Badge text={submitted.status || 'Waiting'} tone="good" />
+          <Badge text={submitted.status || (sentToApprovals ? 'Waiting' : 'Done')} tone="good" />
           <span style={{ fontWeight: 'var(--font-weight-medium)' }}>
-            Live Approvals proposal submitted. A different person must review and approve it before any booking changes.
+            {sentToApprovals
+              ? 'Live Approvals proposal submitted. A different person must review and approve it before any booking changes.'
+              : 'Done.'}
           </span>
         </div>
-        <div>
-          <a href="/approvals" className="btn btn--outline btn--small">
-            Open Approvals Queue →
-          </a>
-        </div>
+        {sentToApprovals ? (
+          <div>
+            <a href="/approvals" className="btn btn--outline btn--small">
+              Open Approvals Queue →
+            </a>
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -93,10 +102,12 @@ function ConfirmationBox({ confirmation }) {
       <div className="chat-preview-box">
         <h4>
           <Icon name="attention" />
-          <span>Action Preview: Confirmation Required</span>
+          <span>{confirmation.title || 'Action Preview: Confirmation Required'}</span>
         </h4>
         <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text)' }}>
-          This preview is connected to your workspace. Confirming will POST a live Approvals proposal that another person must approve before any schedule change is booked.
+          {confirmation.summary || (sentToApprovals
+            ? 'This preview is connected to your workspace. Confirming will POST a live Approvals proposal that another person must approve before any schedule change is booked.'
+            : 'This preview is connected to your workspace. Confirming applies it right away.')}
         </p>
         <div style={{ marginTop: '4px' }}>
           <ActionButton
@@ -104,10 +115,10 @@ function ConfirmationBox({ confirmation }) {
             action={async () => {
               const r = await api(`/v1/copilot/actions/${confirmation.action_id}/confirm`, { method: 'POST' });
               setSubmitted(r);
-              toast('Live Approvals proposal submitted. A different person must approve it.');
+              toast(sentToApprovals ? 'Live Approvals proposal submitted. A different person must approve it.' : 'Confirmed.');
             }}
           >
-            Confirm — submit live Approvals proposal
+            {sentToApprovals ? 'Confirm — submit live Approvals proposal' : 'Confirm'}
           </ActionButton>
         </div>
       </div>
@@ -294,6 +305,15 @@ export default function Copilot() {
     setMessages([]);
   };
 
+  // A live-voice session can start (or continue) the same thread the typed chat uses. If it started
+  // a brand-new thread (nothing was open before), refresh "Past conversations" so it shows up there,
+  // exactly like submit() already does for a new typed-chat thread.
+  const onVoiceThreadId = (id) => {
+    const wasNew = !threadRef.current;
+    setThread(id);
+    if (wasNew) loadThreads();
+  };
+
   useEffect(() => {
     if (logEl.current) {
       logEl.current.scrollTop = logEl.current.scrollHeight;
@@ -426,19 +446,32 @@ export default function Copilot() {
         <Panel className="coworker-chat-panel" aria-label="AI Coworker chat">
           <div className="coworker-panel-head">
             <h2>How can I help?</h2>
-            {thread || log.kind !== 'intro' ? (
-              <Button
-                className="btn btn--ghost btn--small"
-                onClick={() => {
-                  openSeq.current += 1;
-                  setThread(null);
-                  intro();
-                  loadThreads();
-                }}
-              >
-                New chat
-              </Button>
-            ) : null}
+            <div className="row" style={{ gap: 8 }}>
+              {can('dispatcher', 'admin') ? (
+                <CoworkerVoiceButton
+                  startPath="/v1/copilot/voice/session"
+                  stopPath="/v1/copilot/voice/session"
+                  threadId={thread}
+                  onThreadId={onVoiceThreadId}
+                  renderConfirmation={(confirmation) => <ConfirmationBox confirmation={confirmation} />}
+                  renderCall={(call) => <a className="btn btn--outline btn--small" href={`tel:${call.phone}`}>{call.label}</a>}
+                  label="Talk"
+                />
+              ) : null}
+              {thread || log.kind !== 'intro' ? (
+                <Button
+                  className="btn btn--ghost btn--small"
+                  onClick={() => {
+                    openSeq.current += 1;
+                    setThread(null);
+                    intro();
+                    loadThreads();
+                  }}
+                >
+                  New chat
+                </Button>
+              ) : null}
+            </div>
           </div>
 
           <div id="coworker-conversation">

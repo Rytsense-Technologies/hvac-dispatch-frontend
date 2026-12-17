@@ -23,6 +23,11 @@ function formatDuration(seconds) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+function formatSeconds(ms) {
+  if (ms === null || ms === undefined) return '—';
+  return `${(ms / 1000).toFixed(1)} s`;
+}
+
 const DISTRIBUTION_LABELS = {
   active: 'Active', trial: 'Trial', past_due: 'Past due', cancelled: 'Cancelled',
   no_plan: 'No plan', suspended: 'Suspended', other: 'Other',
@@ -168,6 +173,27 @@ export default function PlatformOverview() {
                 <div className="admin-kpi-sub">Within selected activity period</div>
               </div>
             ) : null}
+            {data.long_calls !== undefined ? (
+              <div className="admin-kpi-card">
+                <div className="admin-kpi-label">Long calls</div>
+                <div className="admin-kpi-val">{data.long_calls}</div>
+                <div className="admin-kpi-sub">Over {data.long_call_seconds ? Math.round(data.long_call_seconds / 60) : 5} min, within selected activity period</div>
+              </div>
+            ) : null}
+            {data.latency ? (
+              <div className="admin-kpi-card">
+                <div className="admin-kpi-label">Average AI reply</div>
+                <div className="admin-kpi-val">{formatSeconds(data.latency.average_reply_ms)}</div>
+                <div className="admin-kpi-sub">worst {formatSeconds(data.latency.worst_reply_ms)}</div>
+              </div>
+            ) : null}
+            {data.slow_calls !== undefined ? (
+              <div className="admin-kpi-card">
+                <div className="admin-kpi-label">Slow calls</div>
+                <div className="admin-kpi-val">{data.slow_calls}</div>
+                <div className="admin-kpi-sub">Reply time over {data.latency?.slow_call_ms ? (data.latency.slow_call_ms / 1000).toFixed(1) : '3.0'} s on average</div>
+              </div>
+            ) : null}
           </div>
 
           <div className="admin-mid-grid">
@@ -224,6 +250,70 @@ export default function PlatformOverview() {
               </div>
             </div>
           </div>
+
+          {(data.long_calls_by_company?.length || data.slow_calls_by_company?.length) ? (
+            <div className="admin-mid-grid">
+              {data.long_calls_by_company?.length ? (
+                <div className="admin-card">
+                  <div className="admin-card-head">
+                    <h2 className="admin-card-title">Long calls by company</h2>
+                    <a href="/internal/calls" className="admin-card-link">View calls →</a>
+                  </div>
+                  <div className="admin-table-wrap">
+                    <table className="admin-table">
+                      <thead>
+                        <tr>
+                          <th className="admin-th">COMPANY</th>
+                          <th className="admin-th" style={{ width: 100 }}>LONG CALLS</th>
+                          <th className="admin-th" style={{ width: 100 }}>LONGEST</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.long_calls_by_company.map((row) => (
+                          <tr key={row.company_id}>
+                            <td className="admin-td">{row.company_name}</td>
+                            <td className="admin-td">{row.long_calls}</td>
+                            <td className="admin-td">{formatDuration(row.longest_seconds)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : null}
+
+              {data.slow_calls_by_company?.length ? (
+                <div className="admin-card">
+                  <div className="admin-card-head">
+                    <h2 className="admin-card-title">Slow calls by company</h2>
+                    <a href="/internal/calls" className="admin-card-link">View calls →</a>
+                  </div>
+                  <div className="admin-table-wrap">
+                    <table className="admin-table">
+                      <thead>
+                        <tr>
+                          <th className="admin-th">COMPANY</th>
+                          <th className="admin-th" style={{ width: 100 }}>SLOW CALLS</th>
+                          <th className="admin-th" style={{ width: 100 }}>WORST AVG</th>
+                          <th className="admin-th" style={{ width: 100 }}>WORST REPLY</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.slow_calls_by_company.map((row) => (
+                          <tr key={row.company_id}>
+                            <td className="admin-td">{row.company_name}</td>
+                            <td className="admin-td">{row.slow_calls}</td>
+                            <td className="admin-td">{formatSeconds(row.worst_avg_ms)}</td>
+                            <td className="admin-td">{formatSeconds(row.worst_reply_ms)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           {recentConversations !== undefined ? (
             <div className="admin-card" style={{ marginBottom: 20 }}>

@@ -5,12 +5,18 @@ import { api, setCsrf } from '../lib/api.js';
 import { session } from '../lib/session.js';
 import { formatDateTime, formatTime, formatDay, leaveRangeText, summarizeLeaveResult } from '../lib/format.js';
 import { toast, Dialog, Button, ActionButton, Spinner, Note, MicButton, VoiceComposer } from '../components/index.js';
+import { CoworkerVoiceButton } from './coworkerVoice.jsx';
 
 const PHOTO_KINDS = ['before', 'after', 'other'];
 const PHOTO_KIND_LABEL = { before: 'Before', after: 'After', other: 'Other' };
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 
 const EMPTY_LEAVE_FORM = { date: '', from_time: '', to_time: '', reason: '' };
+
+// AI coworker chat (typed) - quick chips that just fill the box and send; there is no
+// suggestions endpoint on the technician side, so these are fixed, local text.
+const COWORKER_SUGGESTIONS = ['My day', 'Next job', 'On my way', 'Running late', 'Job sheet'];
+let coworkerBubbleSeq = 0;
 
 const ACTION_LABELS = {
   en_route: 'On the way',
@@ -135,6 +141,45 @@ function getPositionQuick() {
   });
 }
 
+// Shared between typed chat and live voice: `tech_call` (chat) and `call` (voice) are the same
+// shape {job_id?, name, phone, label} - no job_id means "call the office".
+function CoworkerCallButton({ call }) {
+  if (!call?.phone) return null;
+  return (
+    <a href={`tel:${call.phone}`} className="btn btn--outline btn--small" style={{ textDecoration: 'none' }}>
+      {call.label || `Call ${call.name || ''}`}
+    </a>
+  );
+}
+
+// Shared between typed chat and live voice: `confirmation` (chat) and `confirmation` (voice) are the
+// same shape {action_id, kind, title, summary, approval, requires_tap} - a generic preview card is
+// enough since every kind carries its own title/summary from the backend.
+function CoworkerConfirmCard({ confirmation }) {
+  const [done, setDone] = useState(false);
+  if (!confirmation) return null;
+  if (done) return <Note tone="good" text="Confirmed." />;
+  return (
+    <div style={{ padding: 10, border: '1px solid #e2e8f0', borderRadius: 6, background: '#f8fafc' }}>
+      <div style={{ fontWeight: 600, fontSize: '0.85rem', color: '#0f172a', marginBottom: 4 }}>
+        {confirmation.title || 'Confirm this action'}
+      </div>
+      {confirmation.summary ? (
+        <p style={{ margin: '0 0 8px 0', fontSize: '0.82rem', color: '#475569' }}>{confirmation.summary}</p>
+      ) : null}
+      <ActionButton
+        className="btn btn--primary btn--small"
+        action={async () => {
+          await api(`/v1/tech/coworker/actions/${confirmation.action_id}/confirm`, { method: 'POST' });
+          setDone(true);
+        }}
+      >
+        Confirm
+      </ActionButton>
+    </div>
+  );
+}
+
 export default function TechPortal() {
   const [today, setToday] = useState({ status: 'loading', data: null, error: null });
   const [onDuty, setOnDuty] = useState(null);
@@ -212,6 +257,16 @@ export default function TechPortal() {
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [leaveForm, setLeaveForm] = useState(EMPTY_LEAVE_FORM);
   const [leaveSubmitting, setLeaveSubmitting] = useState(false);
+
+  // AI coworker (typed chat + live voice share this thread, so switching modes keeps one
+  // conversation). Hidden quietly the first time /messages answers 404 or 403 - the coworker
+  // is switched off for this technician, or this account isn't a technician.
+  const [coworkerHidden, setCoworkerHidden] = useState(false);
+  const [coworkerOpen, setCoworkerOpen] = useState(false);
+  const [threadId, setThreadId] = useState(null);
+  const [coworkerMessages, setCoworkerMessages] = useState([]);
+  const [coworkerInput, setCoworkerInput] = useState('');
+  const [coworkerBusy, setCoworkerBusy] = useState(false);
 
   const loadToday = async () => {
     setToday((s) => ({ ...s, status: 'loading' }));
@@ -822,6 +877,39 @@ export default function TechPortal() {
     loadToday();
   };
 
+  // ---- AI coworker: typed chat ----
+
+  const sendCoworkerMessage = async (text) => {
+    const message = text.trim();
+    if (!message || coworkerBusy) return;
+    coworkerBubbleSeq += 1;
+    setCoworkerMessages((prev) => [...prev, { id: coworkerBubbleSeq, role: 'user', text: message }]);
+    setCoworkerInput('');
+    setCoworkerBusy(true);
+    try {
+      const data = await api('/v1/tech/coworker/messages', { method: 'POST', body: { message, thread_id: threadId || undefined } });
+      if (data.thread_id) setThreadId(data.thread_id);
+      coworkerBubbleSeq += 1;
+      setCoworkerMessages((prev) => [...prev, {
+        id: coworkerBubbleSeq, role: 'assistant', text: data.message || '', confirmation: data.confirmation, tech_call: data.tech_call,
+      }]);
+    } catch (error) {
+      if (error.status === 404 || error.status === 403) {
+        setCoworkerHidden(true);
+        setCoworkerOpen(false);
+      } else {
+        toast(error.message, 'bad');
+      }
+    } finally {
+      setCoworkerBusy(false);
+    }
+  };
+
+  const handleCoworkerSubmit = (e) => {
+    e.preventDefault();
+    sendCoworkerMessage(coworkerInput);
+  };
+
   const data = today.data;
   const jobs = data?.jobs || [];
   const glance = data?.glance || {};
@@ -992,6 +1080,27 @@ export default function TechPortal() {
                 Change password
               </button>
             </div>
+
+            {!coworkerHidden ? (
+              <div className="tech-widget-card">
+                <h3 className="tech-widget-title">AI Coworker</h3>
+                <p style={{ fontSize: '0.82rem', color: '#64748b', margin: '0 0 12px 0' }}>
+                  Ask about your day, log a note or blocker, or just talk it out loud.
+                </p>
+                <div className="row" style={{ gap: 8 }}>
+                  <Button className="btn btn--primary btn--small" onClick={() => setCoworkerOpen(true)}>💬 Chat</Button>
+                  <CoworkerVoiceButton
+                    startPath="/v1/tech/coworker/voice/session"
+                    stopPath="/v1/tech/coworker/voice/session"
+                    threadId={threadId}
+                    onThreadId={setThreadId}
+                    renderConfirmation={(confirmation) => <CoworkerConfirmCard confirmation={confirmation} />}
+                    renderCall={(call) => <CoworkerCallButton call={call} />}
+                    label="Talk"
+                  />
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       )}
@@ -1930,6 +2039,50 @@ export default function TechPortal() {
                   Send note
                 </Button>
               </div>
+            </form>
+          </div>
+        </Dialog>
+      )}
+
+      {/* AI Coworker: typed chat */}
+      {coworkerOpen && (
+        <Dialog title="AI Coworker" onClose={() => setCoworkerOpen(false)}>
+          <div className="stack">
+            <div className="row wrap" style={{ gap: 8, marginBottom: 10 }}>
+              {COWORKER_SUGGESTIONS.map((s) => (
+                <Button key={s} className="btn btn--outline btn--small" disabled={coworkerBusy} onClick={() => sendCoworkerMessage(s)}>
+                  {s}
+                </Button>
+              ))}
+            </div>
+
+            <div style={{ maxHeight: 360, overflowY: 'auto', marginBottom: 10 }}>
+              {coworkerMessages.length === 0 ? (
+                <p className="muted small">Ask anything about your day, or tap a suggestion above.</p>
+              ) : null}
+              {coworkerMessages.map((m) => (
+                <div key={m.id} className={`agent-banner coworker-turn coworker-turn--${m.role}`}>
+                  <strong>{m.role === 'user' ? 'You' : 'Assistant'}: </strong>
+                  <span>{m.text}</span>
+                  {m.tech_call ? <div style={{ marginTop: 6 }}><CoworkerCallButton call={m.tech_call} /></div> : null}
+                  {m.confirmation ? <div style={{ marginTop: 6 }}><CoworkerConfirmCard confirmation={m.confirmation} /></div> : null}
+                </div>
+              ))}
+              {coworkerBusy ? <Spinner /> : null}
+            </div>
+
+            <form onSubmit={handleCoworkerSubmit} className="row" style={{ gap: 8 }}>
+              <input
+                type="text"
+                maxLength={2000}
+                placeholder="Ask the AI coworker…"
+                value={coworkerInput}
+                onChange={(e) => setCoworkerInput(e.target.value)}
+                style={{ flex: 1, padding: '8px 10px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.82rem', boxSizing: 'border-box' }}
+              />
+              <Button className="btn btn--primary btn--small" type="submit" disabled={coworkerBusy || !coworkerInput.trim()}>
+                {coworkerBusy ? 'Sending…' : 'Send'}
+              </Button>
             </form>
           </div>
         </Dialog>

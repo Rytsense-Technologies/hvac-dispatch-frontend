@@ -49,6 +49,18 @@ export const SOURCES = {
 
 export const seconds = (s) => (s === null || s === undefined ? '-' : s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`);
 
+// A "manual" lead created by one of the automatic follow-up campaigns (missed-call call-backs, sent-quote
+// follow-up, plan renewals, rebook) carries that campaign's id - show its name instead of "Added by hand",
+// so these don't look like someone typed the lead in by hand.
+export const sourceLabel = (lead, campaigns) => {
+  const campaignId = lead.campaign_id ?? lead.campaign?.id;
+  if (lead.source === 'manual' && campaignId) {
+    const campaign = (campaigns || []).find((c) => c.id === campaignId);
+    if (campaign) return campaign.name;
+  }
+  return SOURCES[lead.source] || lead.source;
+};
+
 export const MODE = {
   off: ['Calling is OFF', 'neutral', 'Nobody is called. Leads are collected and shown here.'],
   dry_run: ['Practice mode', 'warn', 'Every call is decided and recorded, but nothing is dialled.'],
@@ -492,7 +504,7 @@ function CampaignDialog({ reload, onClose }) {
   );
 }
 
-function LeadDialog({ id, reload, onClose }) {
+function LeadDialog({ id, reload, onClose, campaigns }) {
   const [state, setState] = useState({});
   useEffect(() => {
     let current = true;
@@ -517,7 +529,7 @@ function LeadDialog({ id, reload, onClose }) {
       <>
         <div className="drawer-header-pill">
           <StatusBadge status={l.status} statusText={l.status_text} />
-          <Badge text={SOURCES[l.source] || l.source} tone="neutral" />
+          <Badge text={sourceLabel(l, campaigns)} tone="neutral" />
           {l.has_consent ? <Badge text="Consent on record" tone="good" /> : <Badge text="No consent on record" tone="warn" />}
         </div>
 
@@ -766,7 +778,7 @@ export default function Leads() {
                     <small>{r.phone}</small>
                   </div>
                 </div>,
-                <Badge key="src" text={SOURCES[r.source] || r.source} tone="neutral" />,
+                <Badge key="src" text={sourceLabel(r, campaigns)} tone="neutral" />,
                 r.interest || '-',
                 <StatusBadge key="st" status={r.status} statusText={r.status_text} />,
                 seconds(r.seconds_to_first_call),
@@ -869,7 +881,7 @@ export default function Leads() {
 
       {/* Dialog Overlays */}
       {dialog?.type === 'call' && <CallDialog lead={dialog.lead} reload={reloadAll} onClose={close} />}
-      {dialog?.type === 'lead' && <LeadDialog id={dialog.id} reload={reloadAll} onClose={close} />}
+      {dialog?.type === 'lead' && <LeadDialog id={dialog.id} reload={reloadAll} onClose={close} campaigns={campaigns} />}
       {dialog?.type === 'callback' && <CallBackDialog item={dialog.item} reload={reloadAll} onClose={close} />}
       {dialog?.type === 'add' && <AddDialog campaigns={campaigns} reload={reloadAll} onClose={close} />}
       {dialog?.type === 'import' && <ImportDialog campaigns={campaigns} reload={reloadAll} onClose={close} />}

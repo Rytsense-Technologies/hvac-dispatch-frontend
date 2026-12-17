@@ -18,6 +18,16 @@ function formatDuration(seconds) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+function formatSeconds(ms) {
+  if (ms === null || ms === undefined) return '';
+  return `${(ms / 1000).toFixed(1)} s`;
+}
+
+function latencyTitle(latency) {
+  if (!latency) return undefined;
+  return `median ${formatSeconds(latency.median_ms)} · worst ${formatSeconds(latency.max_ms)} · ${latency.replies} repl${latency.replies === 1 ? 'y' : 'ies'}`;
+}
+
 // Real outcome codes: booked, follow_up, escalated, completed, cancelled, no_request, no_answer.
 function outcomeBadgeClass(code) {
   if (code === 'booked' || code === 'completed') return `admin-badge--${code}`;
@@ -80,9 +90,23 @@ function CallDetail({ companyId, callId, onClose }) {
               <span style={{ color: '#0f172a', fontSize: '0.88rem' }}>{c.reason}</span>
             </div>
           ) : null}
+          {c.latency !== undefined ? (
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+              <span style={{ color: '#64748b', fontSize: '0.82rem' }}>Reply time</span>
+              <span style={{ color: '#0f172a', fontSize: '0.88rem' }} title={latencyTitle(c.latency)}>
+                {c.latency ? `avg ${formatSeconds(c.latency.avg_ms)} · median ${formatSeconds(c.latency.median_ms)} · worst ${formatSeconds(c.latency.max_ms)}` : '—'}
+                {c.slow_call ? <span className="admin-badge" style={{ color: '#b91c1c', marginLeft: 8 }}>Slow</span> : null}
+              </span>
+            </div>
+          ) : null}
           {c.short_call ? (
             <div style={{ marginBottom: 12 }}>
               <span className="admin-badge" style={{ color: '#b91c1c' }}>Short call</span>
+            </div>
+          ) : null}
+          {c.long_call ? (
+            <div style={{ marginBottom: 12 }}>
+              <span className="admin-badge" style={{ color: '#b45309' }}>Long call</span>
             </div>
           ) : null}
           <div className="right"><Button className="btn btn--primary btn--small" onClick={onClose}>Done</Button></div>
@@ -97,6 +121,8 @@ export default function CallsNumbers() {
   const [tab, setTab] = useState('calls');
   const [company, setCompany] = useState('');
   const [period, setPeriod] = useState('7d');
+  const [longOnly, setLongOnly] = useState(false);
+  const [slowOnly, setSlowOnly] = useState(false);
   const [companies, setCompanies] = useState([]);
   const [companyScopeHidden, setCompanyScopeHidden] = useState(false);
   const [callsOffset, setCallsOffset] = useState(0);
@@ -115,7 +141,7 @@ export default function CallsNumbers() {
 
   const loadCalls = () => {
     setCalls((s) => ({ ...s, status: 'loading' }));
-    internalApi('/calls', { params: { company: company || undefined, period, limit: PAGE_SIZE, offset: callsOffset } })
+    internalApi('/calls', { params: { company: company || undefined, period, limit: PAGE_SIZE, offset: callsOffset, long: longOnly || undefined, slow: slowOnly || undefined } })
       .then((data) => setCalls({ status: 'ready', data }))
       .catch((error) => setCalls({ status: 'error', error }));
   };
@@ -126,14 +152,16 @@ export default function CallsNumbers() {
       .catch((error) => setNumbers({ status: 'error', error }));
   };
 
-  useEffect(() => { if (canRead && tab === 'calls') loadCalls(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, tab, company, period, callsOffset]);
+  useEffect(() => { if (canRead && tab === 'calls') loadCalls(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, tab, company, period, callsOffset, longOnly, slowOnly]);
   useEffect(() => { if (canRead && tab === 'numbers') loadNumbers(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [canRead, tab, company]);
 
-  const resetFilters = () => { setCompany(''); setPeriod('7d'); setCallsOffset(0); toast('Filters reset.'); };
+  const resetFilters = () => { setCompany(''); setPeriod('7d'); setCallsOffset(0); setLongOnly(false); setSlowOnly(false); toast('Filters reset.'); };
 
   const callItems = calls.status === 'ready' ? (calls.data.items || []) : [];
   const callTotal = calls.status === 'ready' ? (calls.data.total ?? callItems.length) : 0;
   const numberItems = numbers.status === 'ready' ? (numbers.data.items || []) : [];
+  const longCallSeconds = calls.status === 'ready' ? calls.data.long_call_seconds : undefined;
+  const longCallMinutes = longCallSeconds ? Math.round(longCallSeconds / 60) : 5;
 
   return (
     <div className="admin-overview-container">
@@ -162,6 +190,24 @@ export default function CallsNumbers() {
                 <option value="30d">Last 30 days</option>
               </select>
             </div>
+
+            {tab === 'calls' ? (
+              <div className="admin-filter-group">
+                <label className="admin-filter-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input type="checkbox" checked={longOnly} onChange={(e) => { setCallsOffset(0); setLongOnly(e.target.checked); }} />
+                  Long calls only (over {longCallMinutes} min)
+                </label>
+              </div>
+            ) : null}
+
+            {tab === 'calls' ? (
+              <div className="admin-filter-group">
+                <label className="admin-filter-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input type="checkbox" checked={slowOnly} onChange={(e) => { setCallsOffset(0); setSlowOnly(e.target.checked); }} />
+                  Slow calls only
+                </label>
+              </div>
+            ) : null}
 
             <button type="button" className="admin-reset-btn" onClick={resetFilters}>Reset filters</button>
           </div>
@@ -198,13 +244,14 @@ export default function CallsNumbers() {
                         <th className="admin-th" style={{ width: 120 }}>DIRECTION</th>
                         <th className="admin-th" style={{ width: 100 }}>CHANNEL</th>
                         <th className="admin-th" style={{ width: 100 }}>DURATION</th>
+                        <th className="admin-th" style={{ width: 110 }}>REPLY TIME</th>
                         <th className="admin-th" style={{ width: 160 }}>OUTCOME</th>
                         <th className="admin-th" style={{ width: 80 }}></th>
                       </tr>
                     </thead>
                     <tbody>
                       {callItems.length === 0 ? (
-                        <tr><td colSpan={7} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>{`No calls in ${PERIOD_LABEL[period] || period}.`}</td></tr>
+                        <tr><td colSpan={8} style={{ padding: '24px 14px', textAlign: 'center', color: '#64748b' }}>{`No calls in ${PERIOD_LABEL[period] || period}.`}</td></tr>
                       ) : (
                         callItems.map((call) => (
                           <tr key={`${call.company_id}:${call.id}`}>
@@ -218,7 +265,14 @@ export default function CallsNumbers() {
                             </td>
                             <td className="admin-td">{call.direction}</td>
                             <td className="admin-td">{call.channel}</td>
-                            <td className="admin-td"><span className="admin-duration">{formatDuration(call.duration_seconds)}</span></td>
+                            <td className="admin-td">
+                              <span className="admin-duration">{formatDuration(call.duration_seconds)}</span>
+                              {call.long_call ? <span className="admin-badge" style={{ color: '#b45309', marginLeft: 6 }}>Long call</span> : null}
+                            </td>
+                            <td className="admin-td" title={latencyTitle(call.latency)}>
+                              {call.latency ? formatSeconds(call.latency.avg_ms) : '—'}
+                              {call.slow_call ? <span className="admin-badge" style={{ color: '#b91c1c', marginLeft: 6 }}>Slow</span> : null}
+                            </td>
                             <td className="admin-td">{call.outcome ? <span className={`admin-badge ${outcomeBadgeClass(call.outcome.code)}`}>{call.outcome.label}</span> : null}</td>
                             <td className="admin-td" style={{ textAlign: 'right' }}>
                               {call.kind === 'call' ? (

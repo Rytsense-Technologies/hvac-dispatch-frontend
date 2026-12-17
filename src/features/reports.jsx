@@ -5,9 +5,10 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { addDays, dayOf, todayIn, weekdayOf } from '../lib/format.js';
 import {
-  Empty, ErrorBox, PageHeader, Panel, Row, Spinner,
+  Empty, ErrorBox, PageHeader, Panel, Row, Spinner, Tabs,
 } from '../components/index.js';
 import { fetchSummary } from './dashboard.jsx';
+import PerformanceReport from './performanceReport.jsx';
 
 const PERIODS = [
   { id: 'week', label: 'This week', api: 'week' },
@@ -296,6 +297,7 @@ function MetricRows({ metrics }) {
 }
 
 export default function Reports() {
+  const [tab, setTab] = useState('operational');
   const [periodId, setPeriodId] = useState('week');
   const [state, setState] = useState({ status: 'loading' });
   const seq = useRef(0);
@@ -391,7 +393,7 @@ export default function Reports() {
         eyebrow="PERFORMANCE"
         title="Reports"
         subtitle="Operational metrics and definitions for the selected period."
-        meta={(
+        meta={tab === 'operational' ? (
           <div className="reports-actions">
             <label className="reports-period">
               Period
@@ -412,25 +414,33 @@ export default function Reports() {
               Download jobs (CSV)
             </a>
           </div>
-        )}
+        ) : null}
       />
 
-      <Panel className="reports-panel" aria-label="Report metrics">
-        <h2>{state.data?.periodLabel || periodLabel}</h2>
-        {body}
-        {state.status === 'ready' && state.data?.summaryError ? (
-          <p className="muted small" role="status" style={{ marginTop: 12 }}>
-            Dispatch summary unavailable for this period; metric counts use live appointments and review sources when possible.
-          </p>
-        ) : null}
-      </Panel>
+      <Tabs options={[['operational', 'Operational'], ['performance', 'AI performance']]} value={tab} onChange={setTab} label="Reports view" />
 
-      <div className="reports-foot-row">
-        <p className="reports-foot">
-          {state.data?.foot
-            || 'Illustrative workspace data. Appointments are filtered by the selected period; review items show the current queue. No historical dataset is connected.'}
-        </p>
-      </div>
+      {tab === 'operational' ? (
+        <>
+          <Panel className="reports-panel" aria-label="Report metrics">
+            <h2>{state.data?.periodLabel || periodLabel}</h2>
+            {body}
+            {state.status === 'ready' && state.data?.summaryError ? (
+              <p className="muted small" role="status" style={{ marginTop: 12 }}>
+                Dispatch summary unavailable for this period; metric counts use live appointments and review sources when possible.
+              </p>
+            ) : null}
+          </Panel>
+
+          <div className="reports-foot-row">
+            <p className="reports-foot">
+              {state.data?.foot
+                || 'Illustrative workspace data. Appointments are filtered by the selected period; review items show the current queue. No historical dataset is connected.'}
+            </p>
+          </div>
+        </>
+      ) : (
+        <PerformanceReport />
+      )}
     </>
   );
 }

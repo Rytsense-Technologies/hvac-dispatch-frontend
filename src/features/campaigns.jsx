@@ -30,6 +30,9 @@ export default function Campaigns() {
   // per-campaign leads endpoint, fetched fresh whenever a campaign is opened.
   const [selectedInterested, setSelectedInterested] = useState([]);
   const [showCreateCampaignModal, setShowCreateCampaignModal] = useState(false);
+  const [autoCampaigns, setAutoCampaigns] = useState({ status: 'loading', total: 0, running: 0, items: [], error: null });
+  const [autoBusyKey, setAutoBusyKey] = useState(null);
+  const canManageAuto = can('admin');
 
   // Inbound Workflow Wizard Form state
   const [wfName, setWfName] = useState('');
@@ -73,6 +76,33 @@ export default function Campaigns() {
   }, []);
 
   useEffect(() => { loadCampaigns(); }, [loadCampaigns]);
+
+  const loadAutoCampaigns = useCallback(async () => {
+    setAutoCampaigns((prev) => ({ ...prev, status: 'loading', error: null }));
+    try {
+      const res = await api('/v1/leads/automatic-campaigns');
+      setAutoCampaigns({ status: 'ready', total: res?.total ?? 0, running: res?.running ?? 0, items: Array.isArray(res?.items) ? res.items : [], error: null });
+    } catch (error) {
+      setAutoCampaigns({ status: 'error', total: 0, running: 0, items: [], error: error.message });
+    }
+  }, []);
+
+  useEffect(() => { loadAutoCampaigns(); }, [loadAutoCampaigns]);
+
+  const toggleAutoCampaign = async (item) => {
+    const next = !item.company_on;
+    if (!next && !window.confirm(`Turn off "${item.name}"? Calls of this campaign already waiting will be cancelled.`)) return;
+    setAutoBusyKey(item.key);
+    try {
+      const updated = await api(`/v1/leads/automatic-campaigns/${item.key}`, { method: 'PUT', body: { on: next } });
+      setAutoCampaigns((prev) => ({ ...prev, items: prev.items.map((it) => (it.key === item.key ? updated : it)) }));
+      toast(next ? 'Campaign switched on.' : 'Campaign switched off.');
+    } catch (error) {
+      toast(error.message, 'bad');
+    } finally {
+      setAutoBusyKey(null);
+    }
+  };
 
   // Pulls the business name shown in the inbound-workflow wizard; unrelated to campaign data, so its own failure never blocks the campaigns list.
   useEffect(() => {
@@ -285,6 +315,77 @@ export default function Campaigns() {
                 {tab}
               </button>
             ))}
+          </div>
+
+          {/* Automatic campaigns: company-level on/off for each self-running campaign */}
+          <div className="campaigns-card" style={{ marginBottom: '20px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+              <h2 style={{ fontSize: '1.05rem', fontWeight: 600, color: '#0f172a', margin: 0 }}>Automatic campaigns</h2>
+              {autoCampaigns.status === 'ready' ? (
+                <span style={{ fontSize: '0.82rem', color: '#64748b' }}>{autoCampaigns.running} of {autoCampaigns.total} running</span>
+              ) : null}
+            </div>
+
+            {autoCampaigns.status === 'loading' ? <Spinner text="Loading automatic campaigns…" /> : null}
+            {autoCampaigns.status === 'error' ? (
+              <div className="campaigns-empty-card">
+                <p className="campaigns-empty-sub">{autoCampaigns.error}</p>
+                <button type="button" className="campaigns-action-btn" onClick={loadAutoCampaigns}>Retry</button>
+              </div>
+            ) : null}
+            {autoCampaigns.status === 'ready' && autoCampaigns.items.length === 0 ? (
+              <p className="muted" style={{ margin: 0 }}>No automatic campaigns configured.</p>
+            ) : null}
+            {autoCampaigns.status === 'ready' && autoCampaigns.items.length > 0 ? (
+              <div className="campaigns-list">
+                {autoCampaigns.items.map((item) => {
+                  const clickable = item.campaign_id !== null && item.campaign_id !== undefined;
+                  return (
+                    <div
+                      key={item.key}
+                      className="campaigns-row"
+                      style={clickable ? { cursor: 'pointer' } : undefined}
+                      onClick={clickable ? () => setSelectedCampaignId(String(item.campaign_id)) : undefined}
+                    >
+                      <div className="campaigns-row-info">
+                        <h3 className="campaigns-row-title">{item.name}</h3>
+                        <p className="campaigns-row-sub">{item.summary}</p>
+                      </div>
+                      <div className="campaigns-row-actions" onClick={(e) => e.stopPropagation()} style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        {item.needs_written_consent ? (
+                          <span className="campaigns-status-badge" style={{ background: '#fef3c7', color: '#92400e' }}>Needs written consent</span>
+                        ) : null}
+                        <span
+                          className="campaigns-status-badge"
+                          style={item.status === 'running' ? { background: '#dcfce7', color: '#166534' } : { background: '#f1f5f9', color: '#64748b' }}
+                        >
+                          {item.status_text}
+                        </span>
+                        <label
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', color: '#475569', opacity: !item.server_on ? 0.5 : 1 }}
+                          title={!item.server_on ? 'Switched off on the server' : undefined}
+                        >
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            aria-checked={item.company_on}
+                            checked={item.company_on}
+                            disabled={!canManageAuto || !item.server_on || autoBusyKey === item.key}
+                            onChange={() => toggleAutoCampaign(item)}
+                          />
+                          {item.company_on ? 'On' : 'Off'}
+                        </label>
+                        {clickable ? (
+                          <button type="button" className="campaigns-action-btn" onClick={(e) => { e.stopPropagation(); setSelectedCampaignId(String(item.campaign_id)); }}>
+                            View campaign
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
 
           {/* Main Outbound Card */}
