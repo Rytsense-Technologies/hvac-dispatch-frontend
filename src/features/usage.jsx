@@ -413,6 +413,18 @@ function PlanCard({ plan, currentPlanId, isAdmin, onChoose, busy }) {
   );
 }
 
+// The plan checkout only ever sends people to PayPal: refuse any other address the server might hand back.
+function goToPayPal(url) {
+  let target = null;
+  try { target = new URL(url); } catch { /* not a valid address */ }
+  const host = target?.hostname || '';
+  if (target?.protocol !== 'https:' || !(host === 'paypal.com' || host.endsWith('.paypal.com'))) {
+    toast('The checkout link was not a PayPal address, so it was not opened.', 'bad');
+    return;
+  }
+  window.location.assign(target.href);
+}
+
 function Plans() {
   const isAdmin = can('admin');
   const [state, setState] = useState({ status: 'loading' });
@@ -473,7 +485,7 @@ function Plans() {
       if (out.resumed) toast('Continuing your unfinished checkout.');
       if (out.approve_url) {
         if (out.terms) { setCheckoutPreview({ planId, ...out }); return; }
-        window.location.assign(out.approve_url);
+        goToPayPal(out.approve_url);
         return;
       }
       load();
@@ -592,7 +604,7 @@ function Plans() {
             <p>{checkoutPreview.terms}</p>
             <div className="right">
               <Button className="btn btn--outline" onClick={() => setCheckoutPreview(null)} style={{ marginRight: 8 }}>Cancel</Button>
-              <Button className="btn btn--primary" onClick={() => { window.location.assign(checkoutPreview.approve_url); }}>Continue to PayPal</Button>
+              <Button className="btn btn--primary" onClick={() => { goToPayPal(checkoutPreview.approve_url); }}>Continue to PayPal</Button>
             </div>
           </div>
         </Overlay>
