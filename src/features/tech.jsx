@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { api, setCsrf } from '../lib/api.js';
 import { session } from '../lib/session.js';
-import { formatDateTime, formatTime, formatDay, leaveRangeText, summarizeLeaveResult } from '../lib/format.js';
+import { formatDateTime, formatTime, formatDay, leaveRangeText, summarizeLeaveResult, parseMoney } from '../lib/format.js';
 import { toast, Dialog, Button, ActionButton, Spinner, Note, MicButton, VoiceComposer } from '../components/index.js';
 import { CoworkerVoiceButton } from './coworkerVoice.jsx';
 
@@ -113,8 +113,7 @@ function voiceActionTypeLabel(type) {
 // Only a custom line's price is ever typed by hand (price-book prices always come from the price
 // book itself) - this turns that typed decimal string into minor units for the save body.
 function priceToMinor(text) {
-  const n = Number.parseFloat(text);
-  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : 0;
+  return parseMoney(text) ?? 0;
 }
 
 // An unverified job's latitude/longitude are only an approximate stand-in - no pin or route from

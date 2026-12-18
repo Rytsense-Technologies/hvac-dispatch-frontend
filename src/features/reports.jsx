@@ -274,7 +274,9 @@ function MetricRows({ metrics }) {
   return (
     <ul className="reports-metric-list">
       {metrics.map((m) => {
-        const href = m.href ? (m.href.startsWith('#') ? m.href : `#${m.href}`) : null;
+        // The console routes by path (/work/appointments), not by hash: a "#/x" link would only change the hash and go nowhere.
+        const path = m.href ? `/${m.href.replace(/^[#/]+/, '')}` : null;
+        const href = path === '/' ? null : path;
         return (
           <li key={`${m.title}-${href || 'none'}`}>
             <Row
