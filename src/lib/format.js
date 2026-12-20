@@ -31,6 +31,14 @@ export const dayOf = (iso) => {
   const p = parts(new Date(iso), { year: 'numeric', month: '2-digit', day: '2-digit' });
   return `${pick(p, 'year')}-${pick(p, 'month')}-${pick(p, 'day')}`;
 };
+// The wall-clock hour of an instant on the company's clock, as a fraction (09:30 -> 9.5), for placing blocks on a day
+// grid. null for a value that is not a time. The computer's own zone (getHours) would put blocks at the wrong hour.
+export function hourOfDay(iso) {
+  const instant = new Date(iso);
+  if (Number.isNaN(instant.getTime())) return null;
+  const p = parts(instant, { hour: 'numeric', minute: 'numeric', hourCycle: 'h23' });
+  return Number(pick(p, 'hour')) + Number(pick(p, 'minute')) / 60;
+}
 export function addDays(day, n) {
   const [y, m, d] = day.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);

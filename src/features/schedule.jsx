@@ -2,7 +2,7 @@
 // No sample data: a failed load shows a real error with Retry, never a fake board.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
-import { formatDateTime, formatTime, reasonText } from '../lib/format.js';
+import { formatDateTime, formatTime, hourOfDay, reasonText } from '../lib/format.js';
 import { can } from '../lib/session.js';
 import {
   ActionButton, Button, Dialog, ErrorBox, Field, Note, Panel, SectionTabs, Spinner, toast,
@@ -172,10 +172,7 @@ const ASSIGN_REASON = 'Picked from the Schedule available-time dialog.';
 // A segment/visit time can come back as an ISO instant or a plain "HH:MM" - handle both.
 function parseHour(value) {
   if (!value || typeof value !== 'string') return null;
-  if (value.includes('T')) {
-    const d = new Date(value);
-    return Number.isNaN(d.getTime()) ? null : d.getHours() + d.getMinutes() / 60;
-  }
+  if (value.includes('T')) return hourOfDay(value); // on the company's clock, like the labels beside it
   const m = /^(\d{1,2}):(\d{2})/.exec(value);
   return m ? Number(m[1]) + Number(m[2]) / 60 : null;
 }
