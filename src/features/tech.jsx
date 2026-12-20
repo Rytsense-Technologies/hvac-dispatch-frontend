@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { api, setCsrf } from '../lib/api.js';
 import { session } from '../lib/session.js';
-import { formatDateTime, formatTime, formatDay, leaveRangeText, summarizeLeaveResult, parseMoney } from '../lib/format.js';
+import { formatDateTime, formatTime, formatDateOnly, leaveRangeText, summarizeLeaveResult, parseMoney } from '../lib/format.js';
 import { toast, Dialog, Button, ActionButton, Spinner, Note, MicButton, VoiceComposer } from '../components/index.js';
 import { CoworkerVoiceButton } from './coworkerVoice.jsx';
 
@@ -1038,7 +1038,7 @@ export default function TechPortal() {
                     >
                       <div>
                         <div style={{ fontSize: '0.84rem', fontWeight: 600, color: '#0f172a' }}>
-                          {formatDay(l.date)}
+                          {formatDateOnly(l.date)}
                         </div>
                         <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
                           {leaveRangeText(l)}

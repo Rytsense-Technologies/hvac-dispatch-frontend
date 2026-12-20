@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import {
-  formatTime, formatDateTime, formatDay, lateness, addDays, todayIn, PROGRESS, reasonText,
+  formatTime, formatDateTime, formatDateOnly, lateness, addDays, todayIn, PROGRESS, reasonText,
 } from '../lib/format.js';
 import { can } from '../lib/session.js';
 import { useEvery } from '../lib/hooks.js';
@@ -772,7 +772,7 @@ export default function Jobs() {
   }
 
   const isToday = date === todayIn();
-  const dateFormatted = isToday ? `Today · ${formatDay(date)}` : formatDay(date);
+  const dateFormatted = isToday ? `Today · ${formatDateOnly(date)}` : formatDateOnly(date);
 
   return (
     <div className="jobs-container">

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../styles/console.css';
 import { api } from '../lib/api.js';
-import { formatMinor, formatDay } from '../lib/format.js';
+import { formatMinor, formatDateOnly } from '../lib/format.js';
 import { Badge, Note, Field, DataTable, ActionButton, toast, Card } from '../components/index.js';
 
 const match = /^\/billing\/(quotes|invoices)\/([^/]+)$/.exec(location.pathname);
@@ -22,7 +22,7 @@ function Lines({ doc }) {
   );
 }
 
-const date = (iso) => (iso ? formatDay(`${iso}T12:00:00Z`) : '');
+const date = (day) => (day ? formatDateOnly(day) : '');
 
 function QuotePage({ token, initial }) {
   const [q, setQ] = useState(initial);

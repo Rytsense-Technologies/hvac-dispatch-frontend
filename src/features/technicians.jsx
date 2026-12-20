@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import {
-  todayIn, formatDateTime, formatDay, reasonText, buildShifts, shiftProblems, WEEKDAYS,
+  todayIn, formatDateTime, formatDateOnly, reasonText, buildShifts, shiftProblems, WEEKDAYS,
   leaveRangeText, summarizeLeaveResult,
 } from '../lib/format.js';
 import {
@@ -249,7 +249,7 @@ export function RecordLeaveDialog({ tech, reload, onClose }) {
               {leave.map((l) => (
                 <li key={l.id} className="row-item">
                   <span className="rowmain">
-                    <strong>{formatDay(l.date)}</strong>
+                    <strong>{formatDateOnly(l.date)}</strong>
                     <small className="muted">{leaveRangeText(l)}{l.reason ? ` · ${l.reason}` : ''}</small>
                   </span>
                   <Button className="btn btn--outline btn--small" onClick={() => cancelLeave(l.id)}>Cancel</Button>

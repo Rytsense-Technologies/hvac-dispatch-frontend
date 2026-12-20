@@ -14,6 +14,15 @@ export const formatTime = (iso) => (iso ? new Intl.DateTimeFormat('en-US', { tim
 export const formatDay = (iso) => (iso ? new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(iso)) : '-');
 export const formatDateTime = (iso) => (iso ? `${formatDay(iso)}, ${formatTime(iso)}` : '-');
 
+// A calendar day with no time ("2026-12-20": a due date, a leave day, a plan day) is not an instant: read as one it
+// becomes UTC midnight, which every US zone shows as the day before. Format it as that same day, whatever the zone.
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const dayLabel = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+export function formatDateOnly(day) {
+  if (!day) return '-';
+  return DATE_ONLY.test(day) ? dayLabel.format(new Date(`${day}T12:00:00Z`)) : formatDay(day); // a full timestamp still works
+}
+
 export function todayIn() {
   const p = parts(new Date(), { year: 'numeric', month: '2-digit', day: '2-digit' });
   return `${pick(p, 'year')}-${pick(p, 'month')}-${pick(p, 'day')}`;
