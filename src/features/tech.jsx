@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { api, setCsrf } from '../lib/api.js';
 import { session } from '../lib/session.js';
-import { formatDateTime, formatTime, formatDateOnly, leaveRangeText, summarizeLeaveResult, parseMoney } from '../lib/format.js';
+import { formatDateTime, formatTime, formatDateOnly, leaveRangeText, summarizeLeaveResult, customLinesForSave } from '../lib/format.js';
 import { toast, Dialog, Button, ActionButton, Spinner, Note, MicButton, VoiceComposer } from '../components/index.js';
 import { CoworkerVoiceButton } from './coworkerVoice.jsx';
 
@@ -108,12 +108,6 @@ function blockerText(value) {
 
 function voiceActionTypeLabel(type) {
   return ACTION_LABELS[type] || String(type || '').replaceAll('_', ' ');
-}
-
-// Only a custom line's price is ever typed by hand (price-book prices always come from the price
-// book itself) - this turns that typed decimal string into minor units for the save body.
-function priceToMinor(text) {
-  return parseMoney(text) ?? 0;
 }
 
 // An unverified job's latitude/longitude are only an approximate stand-in - no pin or route from
@@ -743,11 +737,13 @@ export default function TechPortal() {
 
   const saveSheet = async () => {
     if (sheetNoCharge && !sheetNoChargeReason.trim()) { toast('Give a reason for "Nothing to charge".', 'warn'); return; }
+    const { custom, problem } = customLinesForSave(sheetCustomLines);
+    if (problem) { toast(problem, 'bad'); return; }
     setSheetSaving(true);
     try {
       const body = {
         items: sheetItems.map((it) => ({ item_id: it.item_id, quantity: Number(it.quantity) || 1 })),
-        custom: sheetCustomLines.filter((l) => l.description.trim()).map((l) => ({ description: l.description.trim(), quantity: Number(l.quantity) || 1, unit_price_minor: priceToMinor(l.price) })),
+        custom,
         no_charge: sheetNoCharge,
         no_charge_reason: sheetNoCharge ? sheetNoChargeReason.trim() : null,
         note: sheetNote.trim(),

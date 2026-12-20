@@ -156,10 +156,26 @@ export function shiftProblems({ from, days, weekdays, start, end }) {
 
 // ---------- money (whole minor units: paise/cents; no float ever touches an amount) ----------
 
-// "1,234.50" -> 123450. Anything that is not a plain amount with at most two decimals gives null.
+// "1,234.50" -> 123450. Anything that is not a plain amount with at most two decimals gives null. A comma is taken
+// only as a thousands separator (groups of three), so "120,50" is refused rather than read as 12050.
 export function parseMoney(text) {
-  const match = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec(String(text ?? '').trim().replaceAll(',', ''));
+  const typed = String(text ?? '').trim();
+  if (!/^(\d+|\d{1,3}(,\d{3})+)(\.\d*)?$/.test(typed)) return null;
+  const match = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec(typed.replaceAll(',', ''));
   return match ? Number(match[1]) * 100 + Number((match[2] || '').padEnd(2, '0')) : null;
+}
+
+// Only a custom line's price is ever typed by hand (price-book prices always come from the price
+// book itself). Turns the filled-in custom lines into the save body's entries, or names the first line
+// whose price is not a plain amount ("$120", "1.234", "120,50", empty): that line must never be billed as 0.
+export function customLinesForSave(lines) {
+  const out = [];
+  for (const l of lines.filter((line) => line.description.trim())) {
+    const unitPriceMinor = parseMoney(l.price);
+    if (unitPriceMinor === null) return { problem: `Enter the price for "${l.description.trim()}" as a plain amount, like 120 or 120.50 (0 if it is free).` };
+    out.push({ description: l.description.trim(), quantity: Number(l.quantity) || 1, unit_price_minor: unitPriceMinor });
+  }
+  return { custom: out };
 }
 
 // "18" or "5.5" (percent) -> basis points 1800 / 550. At most 100% with two decimals, else null.
