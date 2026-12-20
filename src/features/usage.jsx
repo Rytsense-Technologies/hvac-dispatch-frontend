@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { formatMinor, formatDateTime, todayIn, getZone } from '../lib/format.js';
+import { payPalUrl } from '../lib/links.js';
 import { can } from '../lib/session.js';
 import {
   Badge,
@@ -93,7 +94,12 @@ function ConfirmDialog({ title, text, label, action, done, onClose, danger = fal
   );
 }
 
+// The PayPal authorisation link the company is sent. Anything that is not a PayPal https address is never copied or shown.
 async function copyLink(url) {
+  if (!payPalUrl(url)) {
+    toast('The authorisation link was not a PayPal address, so it was not copied.', 'bad');
+    return;
+  }
   try {
     await navigator.clipboard.writeText(url);
     toast('The authorisation link has been copied to your clipboard.');
@@ -295,16 +301,22 @@ function Mine({ tick }) {
             <div className="usage-auth-box">
               <div className="usage-auth-info">
                 <h4>PayPal Payment Authorisation Required</h4>
-                <p>The company must open its authorisation link to activate automated monthly billing.</p>
+                <p>
+                  {payPalUrl(sub.authorise_url)
+                    ? 'The company must open its authorisation link to activate automated monthly billing.'
+                    : 'The authorisation link is not a PayPal address, so it is not shown. Ask support to check this subscription.'}
+                </p>
               </div>
-              <div className="row" style={{ gap: '8px' }}>
-                <ActionButton className="btn btn--primary btn--small" action={() => copyLink(sub.authorise_url)}>
-                  Copy Link
-                </ActionButton>
-                <a href={sub.authorise_url} target="_blank" rel="noopener noreferrer" className="btn btn--outline btn--small">
-                  Open in PayPal ↗
-                </a>
-              </div>
+              {payPalUrl(sub.authorise_url) ? (
+                <div className="row" style={{ gap: '8px' }}>
+                  <ActionButton className="btn btn--primary btn--small" action={() => copyLink(sub.authorise_url)}>
+                    Copy Link
+                  </ActionButton>
+                  <a href={payPalUrl(sub.authorise_url)} target="_blank" rel="noopener noreferrer" className="btn btn--outline btn--small">
+                    Open in PayPal ↗
+                  </a>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -415,14 +427,12 @@ function PlanCard({ plan, currentPlanId, isAdmin, onChoose, busy }) {
 
 // The plan checkout only ever sends people to PayPal: refuse any other address the server might hand back.
 function goToPayPal(url) {
-  let target = null;
-  try { target = new URL(url); } catch { /* not a valid address */ }
-  const host = target?.hostname || '';
-  if (target?.protocol !== 'https:' || !(host === 'paypal.com' || host.endsWith('.paypal.com'))) {
+  const target = payPalUrl(url);
+  if (!target) {
     toast('The checkout link was not a PayPal address, so it was not opened.', 'bad');
     return;
   }
-  window.location.assign(target.href);
+  window.location.assign(target);
 }
 
 function Plans() {
@@ -543,8 +553,8 @@ function Plans() {
           {current.grace?.days_left != null ? <p>{`${current.grace.days_left} day${current.grace.days_left === 1 ? '' : 's'} left.`}</p> : null}
           <div className="row wrap" style={{ gap: 8, marginTop: 8 }}>
             <ActionButton className="btn btn--primary btn--small" action={payNow}>Pay now</ActionButton>
-            {current.manage_payment_url ? (
-              <a className="btn btn--outline btn--small" href={current.manage_payment_url} target="_blank" rel="noreferrer">Update payment method in PayPal</a>
+            {payPalUrl(current.manage_payment_url) ? (
+              <a className="btn btn--outline btn--small" href={payPalUrl(current.manage_payment_url)} target="_blank" rel="noopener noreferrer">Update payment method in PayPal</a>
             ) : null}
           </div>
         </div>

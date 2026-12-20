@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import '../styles/console.css';
 import { api } from '../lib/api.js';
 import { formatMinor, formatDateOnly } from '../lib/format.js';
+import { paymentPageUrl } from '../lib/links.js';
 import { Badge, Note, Field, DataTable, ActionButton, toast, Card } from '../components/index.js';
 
 const match = /^\/billing\/(quotes|invoices)\/([^/]+)$/.exec(location.pathname);
@@ -61,9 +62,9 @@ function InvoicePage({ token, i }) {
   const money = (minor) => formatMinor(minor, i.currency);
   const pay = async () => {
     const out = await api(`/billing/invoices/${token}/pay`, { method: 'POST', body: {} });
-    const target = new URL(out.url, location.origin);
-    if (!['https:', 'http:'].includes(target.protocol)) throw new Error('The payment page address was not valid.');
-    location.href = target.href; // the provider's own page: card and UPI details are never entered here
+    const target = paymentPageUrl(out.url, location.origin); // https, or a page of this same site
+    if (!target) throw new Error('The payment page address was not valid.');
+    location.href = target; // the provider's own page: card and UPI details are never entered here
   };
   const state = { paid: ['Paid in full: thank you', 'good'], void: ['This invoice was cancelled', 'bad'], issued: [i.state === 'overdue' ? 'Overdue' : 'Waiting for payment', i.state === 'overdue' ? 'bad' : 'info'], draft: ['Not ready yet', 'neutral'] }[i.status] || [i.status, 'neutral'];
   return (
