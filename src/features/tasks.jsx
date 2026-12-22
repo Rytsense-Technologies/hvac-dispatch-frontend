@@ -116,7 +116,16 @@ function followUpEndpoints(item) {
     approve: item.api?.approve || (base ? `${base}/approve` : null),
     dismiss: item.api?.dismiss || (base ? `${base}/dismiss` : null),
     edit: item.api?.edit || (base ? `${base}/edit` : null),
+    cancelVisit: item.api?.cancel_visit || null,
   };
+}
+
+function hasCancelVisitAction(item) {
+  return (item.actions || []).some((a) => a?.id === 'cancel_visit') && Boolean(followUpEndpoints(item).cancelVisit);
+}
+
+function visitChoiceLabel(visit) {
+  return [visit.service, visit.when, visit.technician].filter(Boolean).join(' · ') || visit.job_id;
 }
 
 // ---------- assign dialog ----------
@@ -224,10 +233,14 @@ export function AssignDialog({ job, onClose, onDone }) {
 
 function FollowUpReview({ item, onClose, onDone }) {
   const [text, setText] = useState(item.proposed?.text || '');
+  const visits = Array.isArray(item.visits) ? item.visits : [];
+  const [jobId, setJobId] = useState(visits[0]?.job_id || '');
+  const [cancelError, setCancelError] = useState(null);
   const isReply = item.kind === 'text_reply';
   // Each action is {id, label} - match and display the label, never the raw object.
   const approveLabel = (item.actions || []).find((a) => /send|approve/i.test(a?.label || ''))?.label || (isReply ? 'Send reply' : 'Mark handled');
   const endpoints = followUpEndpoints(item);
+  const showCancelVisit = can('admin', 'dispatcher') && hasCancelVisitAction(item);
 
   if (item.isSample) {
     return (
@@ -255,8 +268,39 @@ function FollowUpReview({ item, onClose, onDone }) {
           <textarea maxLength={1000} rows={3} value={text} onChange={(e) => setText(e.target.value)} />
         </Field>
       ) : null}
+      {showCancelVisit && visits.length > 1 ? (
+        <Field label="Visit to cancel">
+          <Select
+            options={visits.map((visit) => [visit.job_id, visitChoiceLabel(visit)])}
+            value={jobId}
+            aria-label="Visit to cancel"
+            onChange={(e) => setJobId(e.target.value)}
+          />
+        </Field>
+      ) : null}
+      {cancelError ? <ErrorBox error={cancelError} /> : null}
       {can('admin', 'dispatcher') ? (
         <div className="row wrap" style={{ gap: 8, marginTop: 12 }}>
+          {showCancelVisit ? (
+            <ActionButton
+              className="btn btn--secondary"
+              action={async () => {
+                if (!window.confirm('Are you sure?')) return;
+                setCancelError(null);
+                const body = visits.length > 1 && jobId ? { job_id: jobId } : {};
+                try {
+                  await api(endpoints.cancelVisit, { method: 'POST', body });
+                } catch (error) {
+                  setCancelError(error);
+                  throw error;
+                }
+                toast('Visit cancelled.');
+                onDone();
+              }}
+            >
+              Cancel visit
+            </ActionButton>
+          ) : null}
           {isReply && endpoints.edit ? (
             <ActionButton
               className="btn btn--secondary"
