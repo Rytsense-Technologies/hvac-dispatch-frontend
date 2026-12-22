@@ -61,3 +61,34 @@ export async function api(path, { method = 'GET', params, body, headers = {} } =
   return data;
 }
 
+// A GET that returns a file (CSV or PDF) rather than JSON. Same session cookie as api(); do not parse the body as JSON.
+export async function download(path, { params } = {}) {
+  const url = new URL(path, window.location.origin);
+  for (const [key, value] of Object.entries(params || {})) if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, value);
+  let response;
+  try {
+    response = await fetch(url, { credentials: 'same-origin' });
+  } catch {
+    throw new ApiError('Cannot reach the server. Check your connection.', 0);
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    if (response.status === 401 && !path.startsWith('/v1/auth/')) onExpired();
+    const message = messageFrom(data, response.status);
+    if (response.status === 403 && /account is suspended/i.test(message)) onSuspendedHandler(message);
+    throw new ApiError(message, response.status);
+  }
+  return response.blob();
+}
+
+export function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
