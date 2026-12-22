@@ -102,6 +102,84 @@ function Forbidden() {
 
 // ---------- People ----------
 
+function blockerCustomerName(customer) {
+  if (!customer) return null;
+  if (typeof customer === 'string') return customer;
+  return customer.name || null;
+}
+
+// Read-only office list. The technician resolves the blocker; this card has no resolve action.
+// 404 / 403 hide the card and do not toast, so a missing or forbidden route stays quiet.
+function BlockersPanel({ active }) {
+  const [state, setState] = useState({ status: 'idle' });
+  const seq = useRef(0);
+  useEffect(() => {
+    if (!active) return undefined;
+    const mine = (seq.current += 1);
+    setState({ status: 'loading' });
+    (async () => {
+      try {
+        const data = await api('/v1/team/blockers');
+        if (mine === seq.current) setState({ status: 'ready', data });
+      } catch (error) {
+        if (mine !== seq.current) return;
+        if (error.status === 404 || error.status === 403) setState({ status: 'hidden' });
+        else setState({ status: 'error', error });
+      }
+    })();
+    return () => { seq.current += 1; };
+  }, [active]);
+
+  if (!active || state.status === 'idle' || state.status === 'hidden') return null;
+
+  const items = state.status === 'ready' ? (state.data.items || []) : [];
+  const total = state.status === 'ready' ? (state.data.total ?? items.length) : 0;
+  const headline = state.status === 'ready'
+    ? (state.data.text || (items.length ? `${items.length} open blocker${items.length === 1 ? '' : 's'}` : 'No open blockers'))
+    : 'Open job blockers reported by technicians';
+
+  return (
+    <Panel className="team-blockers" as="section">
+      <PanelHead
+        title="Blockers"
+        subtitle="Open problems technicians reported on jobs. The technician resolves them."
+      >
+        {state.status === 'ready' ? (
+          <Badge text={headline} tone={total ? 'warn' : 'good'} />
+        ) : null}
+      </PanelHead>
+      {state.status === 'loading' ? <Spinner /> : null}
+      {state.status === 'error' ? <ErrorBox error={state.error} /> : null}
+      {state.status === 'ready' && !items.length ? (
+        <Empty text={state.data.text || 'No open blockers'} />
+      ) : null}
+      {items.map((item, i) => {
+        const customer = blockerCustomerName(item.job?.customer);
+        const jobTitle = [item.job?.service, customer].filter(Boolean).join(' · ') || 'Job';
+        return (
+          <div className="row-item" key={item.id || item.job?.id || i}>
+            <span className="rowmain">
+              <strong>{jobTitle}</strong>
+              <small className="muted">
+                {[
+                  item.technician?.name || 'Technician',
+                  item.job?.when,
+                  item.age,
+                ].filter(Boolean).join(' · ')}
+              </small>
+              {item.text ? <small className="muted team-status-detail">{item.text}</small> : null}
+            </span>
+            <Badge
+              text={item.office_seen ? 'Office followed up' : 'Follow-up needed'}
+              tone={item.office_seen ? 'neutral' : 'warn'}
+            />
+          </div>
+        );
+      })}
+    </Panel>
+  );
+}
+
 function ExtensionsPanel({ active }) {
   const state = useTabData('/v1/team/extensions', undefined, active);
   const entries = state.status === 'ready'
@@ -259,8 +337,9 @@ function PeopleTab({
         }) : <Empty text="No team members yet." />}
       </Panel>
       <p className="page-foot">
-        Adding people, creating sign-ins, editing roles, contact, shifts, and time off use your live account and dispatch APIs. Full account list is under Manage accounts. The extensions panel lists job-time updates from the technician view.
+        Adding people, creating sign-ins, editing roles, contact, shifts, and time off use your live account and dispatch APIs. Full account list is under Manage accounts. Blockers lists open job problems from technicians. The extensions panel lists job-time updates from the technician view.
       </p>
+      <BlockersPanel active={active} />
       <ExtensionsPanel active={active} />
     </div>
   );

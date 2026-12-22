@@ -241,6 +241,13 @@ const PATHS = {
       <line x1="7" y1="13" x2="11" y2="13" />
     </>
   ),
+  faq: (
+    <>
+      <circle cx="10" cy="10" r="7.5" />
+      <path d="M7.6 7.6a2.4 2.4 0 1 1 3.4 2.2c-.7.4-1 .9-1 1.7" />
+      <circle cx="10" cy="14.2" r="0.8" fill="currentColor" stroke="none" />
+    </>
+  ),
   users: (
     <>
       <circle cx="9.5" cy="7.3" r="3.3" />

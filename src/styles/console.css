@@ -4902,6 +4902,12 @@ legend {
   gap: 20px;
 }
 
+.faq-page .faq-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .leads-toolbar {
   display: flex;
   align-items: center;
@@ -7372,6 +7378,7 @@ button.row-item {
   margin-left: auto;
 }
 
+.team-blockers,
 .team-extensions {
   margin-top: 18px;
 }

@@ -1,8 +1,8 @@
 // Console sections + sidebar IA for the Rytsense reference shell (Phase 0).
 // Routing uses plain paths (/calls, /work/appointments) via the History API - see ./router.js.
 // WORKSPACE nav: Overview, AI agents, Campaigns, Calls, Work, Team & dispatch, Customers, Test
-// MANAGE nav: AI Coworker, Reports, Settings
-// Work → Tasks | Appointments | Schedule (section tabs, shared chrome in workChrome.jsx). Calls → history | phone numbers.
+// MANAGE nav: AI Coworker, Reports, FAQ answers, Settings
+// Work → Tasks | Appointments | Schedule (section tabs, shared chrome in workChrome.jsx). Calls → history | phone numbers | registered callers.
 // Automation is reachable via /automation (Settings deep-link), not top-level nav.
 // Approvals (/approvals) is a Work deep-link for live dispatch proposals from Coworker confirm.
 // None of these paths may collide with routes.js's RESERVED_PREFIXES (the API, /billing, etc.) - router.js enforces that.
@@ -16,6 +16,7 @@ export const SECTIONS = [
   { id: 'leads', label: 'Leads', icon: 'leads', view: lazy(() => import('../features/leads.jsx')) },
   { id: 'calls', label: 'Calls', icon: 'calls', view: lazy(() => import('../features/calls.jsx')), sectionGroup: 'calls' },
   { id: 'numbers', label: 'Phone numbers', icon: 'calls', view: lazy(() => import('../features/numbers.jsx')), hideNav: true, sectionGroup: 'calls', crumbParent: 'Calls' },
+  { id: 'callers', label: 'Registered callers', icon: 'calls', view: lazy(() => import('../features/callers.jsx')), hideNav: true, sectionGroup: 'calls', crumbParent: 'Calls' },
   { id: 'tasks', label: 'Tasks', icon: 'work', view: lazy(() => import('../features/tasks.jsx')), hideNav: true, sectionGroup: 'work', crumbParent: 'Work' },
   { id: 'appointments', label: 'Appointments', icon: 'work', view: lazy(() => import('../features/appointments.jsx')), hideNav: true, sectionGroup: 'work', crumbParent: 'Work' },
   { id: 'schedule', label: 'Schedule', icon: 'work', view: lazy(() => import('../features/schedule.jsx')), hideNav: true, sectionGroup: 'work', crumbParent: 'Work' },
@@ -24,6 +25,7 @@ export const SECTIONS = [
   { id: 'team', label: 'Team & dispatch', icon: 'team', view: lazy(() => import('../features/team.jsx')) },
   { id: 'users', label: 'Accounts & technicians', icon: 'team', view: lazy(() => import('../features/users.jsx')), hideNav: true, crumbParent: 'Team & dispatch' },
   { id: 'customers', label: 'Customers', icon: 'customers', view: lazy(() => import('../features/customers.jsx')) },
+  { id: 'care', label: 'Care', icon: 'heart', view: lazy(() => import('../features/care.jsx')) },
   // Path is /invoicing, not /billing: /billing/... is reserved for the customer-facing quote/invoice
   // links (see router.js's RESERVED_PREFIXES), which must keep going to customer.html, not this SPA.
   { id: 'invoicing', label: 'Billing', icon: 'billing', view: lazy(() => import('../features/billing.jsx')) },
@@ -32,9 +34,12 @@ export const SECTIONS = [
   // MANAGE
   { id: 'copilot', label: 'AI Coworker', icon: 'copilot', group: 'manage', view: lazy(() => import('../features/copilot.jsx')) },
   { id: 'reports', label: 'Reports', icon: 'reports', group: 'manage', view: lazy(() => import('../features/reports.jsx')) },
+  { id: 'faq', label: 'FAQ answers', icon: 'faq', group: 'manage', view: lazy(() => import('../features/faq.jsx')) },
+  { id: 'consent', label: 'Consent', icon: 'checkCircle', group: 'manage', view: lazy(() => import('../features/consent.jsx')) },
   { id: 'settings', label: 'Settings', icon: 'settings', group: 'manage', view: lazy(() => import('../features/settings.jsx')) },
   { id: 'automation', label: 'Admin automation', icon: 'automation', group: 'manage', hideNav: true, crumbParent: 'Settings', view: lazy(() => import('../features/automation.jsx')) },
   { id: 'usage', label: 'Usage & Billing', icon: 'settings', group: 'manage', hideNav: true, crumbParent: 'Settings', view: lazy(() => import('../features/usage.jsx')) },
+  { id: 'payments', label: 'Payments', icon: 'settings', group: 'manage', hideNav: true, crumbParent: 'Settings', view: lazy(() => import('../features/payments.jsx')) },
 
   // TECHNICIAN PORTAL
   { id: 'tech', label: 'My jobs', icon: 'technicians', hideNav: true, view: lazy(() => import('../features/tech.jsx')) },
@@ -83,15 +88,18 @@ export const NAV_ITEMS = [
   { id: 'agents', label: 'AI agents', icon: 'agents', href: '/agents', match: ['agents'] },
   { id: 'campaigns', label: 'Campaigns', icon: 'campaigns', href: '/campaigns', match: ['campaigns'] },
   { id: 'leads', label: 'Leads', icon: 'leads', href: '/leads', match: ['leads'] },
-  { id: 'calls', label: 'Calls', icon: 'calls', href: '/calls', match: ['calls', 'numbers'] },
+  { id: 'calls', label: 'Calls', icon: 'calls', href: '/calls', match: ['calls', 'numbers', 'callers'] },
   { id: 'work', label: 'Work', icon: 'work', href: '/work', match: ['tasks', 'appointments', 'approvals', 'schedule'] },
   { id: 'team', label: 'Team & dispatch', icon: 'team', href: '/team', match: ['team', 'users'] },
   { id: 'customers', label: 'Customers', icon: 'customers', href: '/customers', match: ['customers'] },
+  { id: 'care', label: 'Care', icon: 'heart', href: '/care', match: ['care'] },
   { id: 'invoicing', label: 'Billing', icon: 'billing', href: '/invoicing', match: ['invoicing'] },
   { id: 'test', label: 'Test', icon: 'test', href: '/test', match: ['test'] },
   { id: 'copilot', label: 'AI Coworker', icon: 'copilot', href: '/copilot', group: 'manage', match: ['copilot'] },
   { id: 'reports', label: 'Reports', icon: 'reports', href: '/reports', group: 'manage', match: ['reports'] },
-  { id: 'settings', label: 'Settings', icon: 'settings', href: '/settings', group: 'manage', match: ['settings', 'automation', 'usage'] },
+  { id: 'faq', label: 'FAQ answers', icon: 'faq', href: '/faq', group: 'manage', match: ['faq'] },
+  { id: 'consent', label: 'Consent', icon: 'checkCircle', href: '/consent', group: 'manage', match: ['consent'] },
+  { id: 'settings', label: 'Settings', icon: 'settings', href: '/settings', group: 'manage', match: ['settings', 'automation', 'usage', 'payments'] },
 ];
 
 export const SECTION_TABS = {
@@ -103,13 +111,14 @@ export const SECTION_TABS = {
   calls: [
     { id: 'calls', label: 'Call history', href: '/calls' },
     { id: 'numbers', label: 'Phone numbers', href: '/calls/numbers' },
+    { id: 'callers', label: 'Registered callers', href: '/calls/callers' },
   ],
 };
 
 export const MOBILE_PRIMARY = [
   { id: 'overview', label: 'Home', icon: 'overview', href: '/overview', match: ['overview'] },
   { id: 'work', label: 'Work', icon: 'work', href: '/work', match: ['tasks', 'appointments', 'approvals', 'schedule'] },
-  { id: 'calls', label: 'Calls', icon: 'calls', href: '/calls', match: ['calls', 'numbers'] },
+  { id: 'calls', label: 'Calls', icon: 'calls', href: '/calls', match: ['calls', 'numbers', 'callers'] },
   { id: 'team', label: 'Team', icon: 'team', href: '/team', match: ['team', 'users'] },
 ];
 
@@ -118,10 +127,13 @@ export const MOBILE_MORE = [
   { id: 'campaigns', label: 'Campaigns', href: '/campaigns' },
   { id: 'leads', label: 'Leads', href: '/leads' },
   { id: 'customers', label: 'Customers', href: '/customers' },
+  { id: 'care', label: 'Care', href: '/care' },
   { id: 'invoicing', label: 'Billing', href: '/invoicing' },
   { id: 'test', label: 'Test', href: '/test' },
   { id: 'copilot', label: 'AI Coworker', href: '/copilot' },
   { id: 'reports', label: 'Reports', href: '/reports' },
+  { id: 'faq', label: 'FAQ answers', href: '/faq' },
+  { id: 'consent', label: 'Consent', href: '/consent' },
   { id: 'settings', label: 'Settings', href: '/settings' },
 ];
 
@@ -135,8 +147,11 @@ const PATH_ALIASES = {
   schedule: 'schedule',
   'calls/history': 'calls',
   'calls/numbers': 'numbers',
+  'calls/callers': 'callers',
+  callers: 'callers',
   'team/users': 'users',
   users: 'users',
+  consent: 'consent',
   tech: 'tech',
   // /super-admin/... is only ever a brief flash before App.jsx redirects it to /internal/...
   // (see the isSuperAdminPath effect) - this single fallback covers that instant, nothing more.

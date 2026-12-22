@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { api, setCsrf } from '../lib/api.js';
 import { session } from '../lib/session.js';
 import { formatDateTime, formatTime, formatDateOnly, leaveRangeText, summarizeLeaveResult, customLinesForSave } from '../lib/format.js';
-import { toast, Dialog, Button, ActionButton, Spinner, Note, MicButton, VoiceComposer } from '../components/index.js';
+import { toast, Dialog, Button, ActionButton, Spinner, Note, MicButton, VoiceComposer, Tabs } from '../components/index.js';
 import { CoworkerVoiceButton } from './coworkerVoice.jsx';
 
 const PHOTO_KINDS = ['before', 'after', 'other'];
@@ -111,6 +111,28 @@ function voiceActionTypeLabel(type) {
   return ACTION_LABELS[type] || String(type || '').replaceAll('_', ' ');
 }
 
+function featureOff(error) {
+  return error?.status === 404 || error?.status === 403;
+}
+
+function coworkerTurnFromHistory(message) {
+  coworkerBubbleSeq += 1;
+  const data = message?.data && typeof message.data === 'object' ? message.data : {};
+  return {
+    id: coworkerBubbleSeq,
+    role: message?.role === 'user' ? 'user' : 'assistant',
+    text: message?.content || message?.text || '',
+    confirmation: data.confirmation,
+    tech_call: data.tech_call,
+  };
+}
+
+function segmentClock(segment) {
+  if (segment?.start && segment?.end) return `${formatTime(segment.start)} – ${formatTime(segment.end)}`;
+  return segment?.text || '';
+}
+
+
 // An unverified job's latitude/longitude are only an approximate stand-in - no pin or route from
 // them until the address is confirmed. Text-address search is always safe to show instead.
 function mapsHref(job) {
@@ -146,6 +168,80 @@ function CoworkerCallButton({ call }) {
   );
 }
 
+function UpcomingWeek({ schedule, onPickDay, onOpenJob, onRetry }) {
+  const data = schedule.data;
+  const days = data?.days || [];
+  const segments = data?.segments || [];
+  const noShift = !segments.length || (segments.length === 1 && /no shift this day/i.test(segments[0]?.label || data?.working_hours_text || ''));
+
+  if (schedule.status === 'loading' && !data) return <Spinner />;
+  if (schedule.status === 'error') {
+    return (
+      <div className="tech-widget-card">
+        <Note tone="bad" text={schedule.error.message} />
+        <Button className="btn btn--primary btn--small" onClick={onRetry}>Retry</Button>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div className="row wrap" style={{ gap: 8, marginBottom: 12 }}>
+        {days.map((day) => (
+          <button
+            key={day.date}
+            type="button"
+            className={`btn btn--small ${day.selected ? 'btn--primary' : 'btn--outline'}`}
+            onClick={() => onPickDay(day.date)}
+          >
+            {day.text || day.date}
+            {day.jobs ? ` · ${day.jobs}` : ''}
+          </button>
+        ))}
+      </div>
+      {schedule.status === 'loading' ? <Spinner /> : null}
+      {noShift ? (
+        <p className="muted">{data?.working_hours_text || 'No shift this day'}</p>
+      ) : (
+        <>
+      {data?.working_hours_text ? (
+        <p className="muted small" style={{ margin: '0 0 12px 0' }}>{data.working_hours_text}</p>
+      ) : null}
+        {segments.map((segment, index) => {
+          const booked = segment.kind === 'booked' && segment.job?.id;
+          const body = (
+            <>
+              <div className="tech-job-eyebrow">{segmentClock(segment) || segment.label}</div>
+              <div className="tech-job-title">{segment.title || segment.label}</div>
+              {segment.detail ? <div className="tech-job-customer">{segment.detail}</div> : null}
+              {segment.job?.customer_name ? <div className="tech-job-address">{segment.job.customer_name}</div> : null}
+            </>
+          );
+          if (booked) {
+            return (
+              <button
+                key={`${segment.job.id}-${index}`}
+                type="button"
+                className="tech-job-card"
+                onClick={() => onOpenJob(segment.job)}
+                style={{ display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer' }}
+              >
+                {body}
+              </button>
+            );
+          }
+          return (
+            <div key={`${segment.kind}-${index}`} className="tech-job-card">
+              {body}
+            </div>
+          );
+        })}
+        </>
+      )}
+    </div>
+  );
+}
+
 // Shared between typed chat and live voice: `confirmation` (chat) and `confirmation` (voice) are the
 // same shape {action_id, kind, title, summary, approval, requires_tap} - a generic preview card is
 // enough since every kind carries its own title/summary from the backend.
@@ -178,6 +274,9 @@ export default function TechPortal() {
   const [today, setToday] = useState({ status: 'loading', data: null, error: null });
   const [onDuty, setOnDuty] = useState(null);
   const [workStatus, setWorkStatus] = useState(null);
+  // Why this phone's location is not reaching the office (null = it is, or not asked yet): the tech is told instead of it failing silently.
+  const [locationProblem, setLocationProblem] = useState(null);
+  const [locationTry, setLocationTry] = useState(0);
 
   const [activeJobId, setActiveJobId] = useState(null);
   const [jobDetail, setJobDetail] = useState({ status: 'idle' });
@@ -256,14 +355,29 @@ export default function TechPortal() {
   const [leaveSubmitting, setLeaveSubmitting] = useState(false);
 
   // AI coworker (typed chat + live voice share this thread, so switching modes keeps one
-  // conversation). Hidden quietly the first time /messages answers 404 or 403 - the coworker
-  // is switched off for this technician, or this account isn't a technician.
-  const [coworkerHidden, setCoworkerHidden] = useState(false);
+  // conversation). Hidden on load when GET /threads answers 404 or 403, and again if a later
+  // call does - the coworker is switched off, or this account isn't a technician.
+  const [coworkerHidden, setCoworkerHidden] = useState(true);
+  const [talkHidden, setTalkHidden] = useState(true);
   const [coworkerOpen, setCoworkerOpen] = useState(false);
   const [threadId, setThreadId] = useState(null);
+  const threadIdRef = useRef(null);
   const [coworkerMessages, setCoworkerMessages] = useState([]);
   const [coworkerInput, setCoworkerInput] = useState('');
   const [coworkerBusy, setCoworkerBusy] = useState(false);
+  const [coworkerThreads, setCoworkerThreads] = useState([]);
+  const [coworkerHistoryError, setCoworkerHistoryError] = useState(null);
+  const coworkerOpenSeq = useRef(0);
+
+  const [dayTab, setDayTab] = useState('today');
+  const [scheduleDate, setScheduleDate] = useState(null);
+  const [schedule, setSchedule] = useState({ status: 'idle', data: null, error: null });
+  const scheduleSeq = useRef(0);
+
+  // Voice actions and job-sheet Find items have no GET the page can read. They stay until a
+  // real call 404s, then the leftover typed composer hides with the mic.
+  const [voiceActionsHidden, setVoiceActionsHidden] = useState(false);
+  const [sheetFindHidden, setSheetFindHidden] = useState(false);
 
   const loadToday = async () => {
     setToday((s) => ({ ...s, status: 'loading' }));
@@ -294,16 +408,86 @@ export default function TechPortal() {
     loadLeave();
   }, []);
 
+  const hideCoworker = () => {
+    setCoworkerHidden(true);
+    setTalkHidden(true);
+    setCoworkerOpen(false);
+    setCoworkerThreads([]);
+  };
+
+  const setThread = (id) => {
+    threadIdRef.current = id;
+    setThreadId(id);
+  };
+
+  const loadCoworkerThreads = async () => {
+    try {
+      const data = await api('/v1/tech/coworker/threads');
+      setCoworkerHidden(false);
+      setCoworkerThreads(Array.isArray(data?.threads) ? data.threads : []);
+      setCoworkerHistoryError(null);
+      try {
+        await api('/v1/tech/coworker/voice/usage');
+        setTalkHidden(false);
+      } catch (error) {
+        setTalkHidden(featureOff(error));
+      }
+    } catch (error) {
+      if (featureOff(error)) hideCoworker();
+      else {
+        setCoworkerHidden(false);
+        setTalkHidden(false);
+        setCoworkerHistoryError(error);
+      }
+    }
+  };
+
+  useEffect(() => {
+    loadCoworkerThreads();
+  }, []);
+
+  const loadSchedule = async (date) => {
+    const mine = (scheduleSeq.current += 1);
+    setSchedule((s) => ({ ...s, status: 'loading', error: null }));
+    try {
+      const data = await api('/v1/tech/schedule', { params: date ? { date } : undefined });
+      if (mine !== scheduleSeq.current) return;
+      setSchedule({ status: 'ready', data, error: null });
+      if (data?.date) setScheduleDate(data.date);
+    } catch (error) {
+      if (mine === scheduleSeq.current) setSchedule({ status: 'error', data: null, error });
+    }
+  };
+
+  useEffect(() => {
+    if (dayTab === 'upcoming') loadSchedule(scheduleDate);
+    return () => { scheduleSeq.current += 1; };
+    // scheduleDate is applied by the day-strip click; this effect only opens Upcoming.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dayTab]);
+
   // Report live location while actually working, so the office map shows where this technician is.
   const isWorkingNow = workStatus ? workStatus.working_now : !!onDuty;
   useEffect(() => {
-    if (!isWorkingNow || !('geolocation' in navigator)) return undefined;
+    if (!isWorkingNow) {
+      setLocationProblem(null);
+      return undefined;
+    }
+    if (!window.isSecureContext) {
+      setLocationProblem('insecure');
+      return undefined;
+    }
+    if (!navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== 'function') {
+      setLocationProblem('unsupported');
+      return undefined;
+    }
 
     let cancelled = false;
     const sendPosition = () => {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           if (cancelled) return;
+          setLocationProblem(null);
           api('/v1/tech/position', {
             method: 'POST',
             body: {
@@ -315,8 +499,10 @@ export default function TechPortal() {
             // Office map will just show this technician as stale; nothing to show the tech here.
           });
         },
-        () => {
-          // Location permission denied or unavailable; skip silently until the next tick.
+        (err) => {
+          // Keep trying on the next tick, but tell the technician why the office cannot see them.
+          if (cancelled) return;
+          setLocationProblem(err && err.code === 1 ? 'denied' : 'unavailable');
         },
         { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 }
       );
@@ -328,7 +514,14 @@ export default function TechPortal() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [isWorkingNow]);
+  }, [isWorkingNow, locationTry]);
+
+  const LOCATION_PROBLEM_TEXT = {
+    denied: 'Location is blocked for this page, so the office and the customer cannot see you on the way. Allow location for this site in your browser settings, then tap Try again.',
+    unavailable: 'Your phone could not find your location. Turn on Location (GPS) on your phone, then tap Try again.',
+    unsupported: 'This browser cannot share location. Open the technician app in Chrome or Safari, then tap Try again.',
+    insecure: 'Location only works when the technician app is opened with a secure (https) link. Ask the office for the right link.',
+  };
 
   const toggleDuty = async () => {
     const next = !onDuty;
@@ -599,8 +792,14 @@ export default function TechPortal() {
         if (note) body.note = note;
       }
       if (extraBody) Object.assign(body, extraBody);
-      await api(request.path, { method: request.method || 'POST', body });
-      toast(`${actionLabel(action)} saved.`);
+      const answer = await api(request.path, { method: request.method || 'POST', body });
+      if (code === 'send_invoice') {
+        // One visit, one invoice: the reply says whether it went now or was already sent (by whom, when).
+        toast(answer?.already_sent ? answer.detail : `Invoice ${answer?.number || ''} for ${answer?.total || ''} ${answer?.texted ? 'texted to the customer' : 'made'}${answer?.texted || !answer?.detail ? '' : `: ${answer.detail}`}.`,
+          answer?.already_sent ? 'warn' : undefined);
+      } else {
+        toast(`${actionLabel(action)} saved.`);
+      }
       setNoteInput('');
       setPhotoReasonFor(null);
       setPhotoReasonText('');
@@ -657,7 +856,12 @@ export default function TechPortal() {
       });
       return true;
     } catch (error) {
-      toast(error.message, 'bad');
+      if (featureOff(error)) {
+        setVoiceActionsHidden(true);
+        setVoiceProposal(null);
+      } else {
+        toast(error.message, 'bad');
+      }
       return false;
     }
   };
@@ -687,7 +891,12 @@ export default function TechPortal() {
       await fetchJobDetail(activeJobId);
       loadToday();
     } catch (error) {
-      toast(error.message, 'bad');
+      if (featureOff(error)) {
+        setVoiceActionsHidden(true);
+        setVoiceProposal(null);
+      } else {
+        toast(error.message, 'bad');
+      }
     } finally {
       setVoiceConfirmBusy(false);
     }
@@ -738,7 +947,12 @@ export default function TechPortal() {
       });
       return true;
     } catch (error) {
-      toast(error.message, 'bad');
+      if (featureOff(error)) {
+        setSheetFindHidden(true);
+        setSheetVoiceProposal(null);
+      } else {
+        toast(error.message, 'bad');
+      }
       return false;
     }
   };
@@ -905,27 +1119,61 @@ export default function TechPortal() {
   const sendCoworkerMessage = async (text) => {
     const message = text.trim();
     if (!message || coworkerBusy) return;
+    coworkerOpenSeq.current += 1;
     coworkerBubbleSeq += 1;
     setCoworkerMessages((prev) => [...prev, { id: coworkerBubbleSeq, role: 'user', text: message }]);
     setCoworkerInput('');
     setCoworkerBusy(true);
     try {
-      const data = await api('/v1/tech/coworker/messages', { method: 'POST', body: { message, thread_id: threadId || undefined } });
-      if (data.thread_id) setThreadId(data.thread_id);
+      const data = await api('/v1/tech/coworker/messages', { method: 'POST', body: { message, thread_id: threadIdRef.current || undefined } });
+      const wasNew = !threadIdRef.current;
+      if (data.thread_id) setThread(data.thread_id);
       coworkerBubbleSeq += 1;
       setCoworkerMessages((prev) => [...prev, {
         id: coworkerBubbleSeq, role: 'assistant', text: data.message || '', confirmation: data.confirmation, tech_call: data.tech_call,
       }]);
+      if (wasNew) loadCoworkerThreads();
     } catch (error) {
-      if (error.status === 404 || error.status === 403) {
-        setCoworkerHidden(true);
-        setCoworkerOpen(false);
+      if (featureOff(error)) {
+        hideCoworker();
       } else {
         toast(error.message, 'bad');
       }
     } finally {
       setCoworkerBusy(false);
     }
+  };
+
+  const openCoworkerThread = async (id) => {
+    coworkerOpenSeq.current += 1;
+    const mine = coworkerOpenSeq.current;
+    setThread(id);
+    setCoworkerMessages([]);
+    setCoworkerBusy(true);
+    try {
+      const data = await api(`/v1/tech/coworker/threads/${id}`);
+      if (mine !== coworkerOpenSeq.current) return;
+      setCoworkerMessages((data.messages || []).map(coworkerTurnFromHistory));
+    } catch (error) {
+      if (mine !== coworkerOpenSeq.current) return;
+      if (featureOff(error)) hideCoworker();
+      else toast(error.message, 'bad');
+    } finally {
+      if (mine === coworkerOpenSeq.current) setCoworkerBusy(false);
+    }
+  };
+
+  const startNewCoworkerChat = () => {
+    coworkerOpenSeq.current += 1;
+    setThread(null);
+    setCoworkerMessages([]);
+    setCoworkerInput('');
+  };
+
+  const onVoiceThreadId = (id) => {
+    const wasNew = !threadIdRef.current;
+    setThread(id);
+    if (wasNew) loadCoworkerThreads();
   };
 
   const handleCoworkerSubmit = (e) => {
@@ -964,6 +1212,15 @@ export default function TechPortal() {
         ) : null}
       </div>
 
+      {locationProblem && isWorkingNow ? (
+        <div className="tech-widget-card tech-location-warning" role="alert">
+          <Note tone="warn" text={LOCATION_PROBLEM_TEXT[locationProblem]} />
+          {locationProblem === 'denied' || locationProblem === 'unavailable' || locationProblem === 'unsupported' ? (
+            <Button className="btn btn--small" onClick={() => setLocationTry((n) => n + 1)}>Try again</Button>
+          ) : null}
+        </div>
+      ) : null}
+
       {today.status === 'error' ? (
         <div className="tech-widget-card">
           <Note tone="bad" text={today.error.message} />
@@ -971,10 +1228,28 @@ export default function TechPortal() {
         </div>
       ) : (
         <div className="tech-grid">
-          {/* Left Column: Today's Jobs */}
+          {/* Left Column: Today's Jobs / Upcoming week */}
           <div>
-            <h2 className="tech-section-title">Today’s jobs</h2>
+            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
+              <h2 className="tech-section-title" style={{ margin: 0 }}>{dayTab === 'upcoming' ? 'Upcoming' : 'Today’s jobs'}</h2>
+              <Tabs
+                variant="pill"
+                label="Day view"
+                options={[['today', 'Today'], ['upcoming', 'Upcoming']]}
+                value={dayTab}
+                onChange={setDayTab}
+              />
+            </div>
 
+            {dayTab === 'upcoming' ? (
+              <UpcomingWeek
+                schedule={schedule}
+                onPickDay={(date) => { setScheduleDate(date); loadSchedule(date); }}
+                onOpenJob={(job) => openJob({ id: job.id, address: job.address || '' })}
+                onRetry={() => loadSchedule(scheduleDate)}
+              />
+            ) : (
+              <>
             {today.status === 'loading' ? <Spinner /> : null}
             {today.status === 'ready' && jobs.length === 0 ? (
               <p className="muted">No jobs today.</p>
@@ -1018,6 +1293,8 @@ export default function TechPortal() {
                 </button>
               </div>
             ))}
+              </>
+            )}
           </div>
 
           {/* Right Column: Today at a glance, Time off, Before you leave */}
@@ -1111,16 +1388,19 @@ export default function TechPortal() {
                   Ask about your day, log a note or blocker, or just talk it out loud.
                 </p>
                 <div className="row" style={{ gap: 8 }}>
-                  <Button className="btn btn--primary btn--small" onClick={() => setCoworkerOpen(true)}>💬 Chat</Button>
-                  <CoworkerVoiceButton
-                    startPath="/v1/tech/coworker/voice/session"
-                    stopPath="/v1/tech/coworker/voice/session"
-                    threadId={threadId}
-                    onThreadId={setThreadId}
-                    renderConfirmation={(confirmation) => <CoworkerConfirmCard confirmation={confirmation} />}
-                    renderCall={(call) => <CoworkerCallButton call={call} />}
-                    label="Talk"
-                  />
+                  <Button className="btn btn--primary btn--small" onClick={() => { loadCoworkerThreads(); setCoworkerOpen(true); }}>💬 Chat</Button>
+                  {!talkHidden ? (
+                    <CoworkerVoiceButton
+                      startPath="/v1/tech/coworker/voice/session"
+                      stopPath="/v1/tech/coworker/voice/session"
+                      usagePath="/v1/tech/coworker/voice/usage"
+                      threadId={threadId}
+                      onThreadId={onVoiceThreadId}
+                      renderConfirmation={(confirmation) => <CoworkerConfirmCard confirmation={confirmation} />}
+                      renderCall={(call) => <CoworkerCallButton call={call} />}
+                      label="Talk"
+                    />
+                  ) : null}
                 </div>
               </div>
             ) : null}
@@ -1181,6 +1461,32 @@ export default function TechPortal() {
                     ) : null}
                   </span>
                 </div>
+                {jobDetail.data.access?.notes ? (
+                  <div className="tech-dialog-row">
+                    <span className="tech-dialog-label">How to get in</span>
+                    <span className="tech-dialog-value">{jobDetail.data.access.notes}</span>
+                  </div>
+                ) : null}
+                {jobDetail.data.access?.site_contact ? (
+                  <div className="tech-dialog-row">
+                    <span className="tech-dialog-label">Who lets you in</span>
+                    <span className="tech-dialog-value">{jobDetail.data.access.site_contact}</span>
+                  </div>
+                ) : null}
+                {jobDetail.data.access?.price_told ? (
+                  <div className="tech-dialog-row">
+                    <span className="tech-dialog-label">Price told on the call</span>
+                    <span className="tech-dialog-value">{jobDetail.data.access.price_told} (confirm the exact price before starting)</span>
+                  </div>
+                ) : null}
+                {jobDetail.data.invoice ? (
+                  <div className="tech-dialog-row">
+                    <span className="tech-dialog-label">Invoice</span>
+                    <span className="tech-dialog-value">
+                      {jobDetail.data.invoice.number || 'Draft'} · {jobDetail.data.invoice.total} · {jobDetail.data.invoice.status === 'draft' ? 'not sent yet' : jobDetail.data.invoice.status === 'paid' ? 'paid' : 'sent'}
+                    </span>
+                  </div>
+                ) : null}
 
                 {jobDetail.data.address_check?.needs_call ? (
                   <div className="tech-address-banner">
@@ -1341,6 +1647,7 @@ export default function TechPortal() {
                   }) : null}
                 </div>
 
+                {!voiceActionsHidden ? (
                 <div style={{ margin: '14px 0', borderTop: '1px solid #f1f5f9', paddingTop: 12 }}>
                   <div className="tech-dialog-label" style={{ marginBottom: 8 }}>Voice actions</div>
                   {!voiceProposal ? (
@@ -1391,6 +1698,7 @@ export default function TechPortal() {
                     </div>
                   ) : null}
                 </div>
+                ) : null}
 
                 {jobSheet.status === 'ready' ? (
                   <div style={{ margin: '14px 0', borderTop: '1px solid #f1f5f9', paddingTop: 12 }}>
@@ -1477,7 +1785,7 @@ export default function TechPortal() {
                           </div>
                         ) : null}
 
-                        {!sheetVoiceProposal ? (
+                        {sheetFindHidden ? null : !sheetVoiceProposal ? (
                           <VoiceComposer
                             path="/v1/tech/voice-notes/transcribe"
                             placeholder="e.g. Two capacitors and an hour of labour"
@@ -2071,12 +2379,17 @@ export default function TechPortal() {
       {coworkerOpen && (
         <Dialog title="AI Coworker" onClose={() => setCoworkerOpen(false)}>
           <div className="stack">
-            <div className="row wrap" style={{ gap: 8, marginBottom: 10 }}>
-              {COWORKER_SUGGESTIONS.map((s) => (
-                <Button key={s} className="btn btn--outline btn--small" disabled={coworkerBusy} onClick={() => sendCoworkerMessage(s)}>
-                  {s}
-                </Button>
-              ))}
+            <div className="row wrap" style={{ gap: 8, marginBottom: 10, justifyContent: 'space-between' }}>
+              <div className="row wrap" style={{ gap: 8 }}>
+                {COWORKER_SUGGESTIONS.map((s) => (
+                  <Button key={s} className="btn btn--outline btn--small" disabled={coworkerBusy} onClick={() => sendCoworkerMessage(s)}>
+                    {s}
+                  </Button>
+                ))}
+              </div>
+              {threadId || coworkerMessages.length ? (
+                <Button className="btn btn--ghost btn--small" disabled={coworkerBusy} onClick={startNewCoworkerChat}>New chat</Button>
+              ) : null}
             </div>
 
             <div style={{ maxHeight: 360, overflowY: 'auto', marginBottom: 10 }}>
@@ -2107,6 +2420,31 @@ export default function TechPortal() {
                 {coworkerBusy ? 'Sending…' : 'Send'}
               </Button>
             </form>
+
+            <details className="coworker-history" open={coworkerThreads.length > 0}>
+              <summary>Past chats {coworkerThreads.length ? `(${coworkerThreads.length})` : ''}</summary>
+              {coworkerHistoryError ? (
+                <div className="stack" style={{ gap: 8 }}>
+                  <Note tone="bad" text={coworkerHistoryError.message} />
+                  <Button className="btn btn--outline btn--small" onClick={loadCoworkerThreads}>Retry</Button>
+                </div>
+              ) : coworkerThreads.length ? (
+                <div className="coworker-history-list">
+                  {coworkerThreads.map((t) => (
+                    <button
+                      type="button"
+                      key={t.id}
+                      className={`chat-thread-item ${t.id === threadId ? 'chat-thread-item--active' : ''}`}
+                      onClick={() => openCoworkerThread(t.id)}
+                    >
+                      <span className="chat-thread-title">{t.title || 'Untitled conversation'}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="muted small">No past chats yet.</p>
+              )}
+            </details>
           </div>
         </Dialog>
       )}

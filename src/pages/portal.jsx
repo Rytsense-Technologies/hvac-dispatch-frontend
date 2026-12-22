@@ -43,6 +43,15 @@ function handleSignedOut() {
   onSignedOut();
 }
 
+// Set by the App component: portal login is switched off (PORTAL_SECRET empty → every portal API answers 503).
+let onUnavailable = () => {};
+let unavailableHandled = false;
+function handleUnavailable(message) {
+  if (unavailableHandled) return;
+  unavailableHandled = true;
+  onUnavailable(message);
+}
+
 async function api(path, { method = "GET", body, auth = true } = {}) {
   const headers = { "Content-Type": "application/json" };
   if (auth && session.token) headers.Authorization = `Bearer ${session.token}`;
@@ -55,8 +64,9 @@ async function api(path, { method = "GET", body, auth = true } = {}) {
   let data = null;
   try { data = await response.json(); } catch { /* no body */ }
   if (response.status === 401 && auth) { handleSignedOut(); throw new ApiError(401, "Your session ended. Please log in again."); }
+  const detail = data && typeof data.detail === "string" ? data.detail : "Something went wrong. Please try again.";
+  if (response.status === 503) { handleUnavailable(detail); throw new ApiError(503, detail); }
   if (!response.ok) {
-    const detail = data && typeof data.detail === "string" ? data.detail : "Something went wrong. Please try again.";
     throw new ApiError(response.status, detail);
   }
   return data;
@@ -72,6 +82,12 @@ async function fetchPhotoBlob(id) {
     throw new ApiError(0, "Cannot reach the server. Check your connection and try again.");
   }
   if (response.status === 401) { handleSignedOut(); throw new ApiError(401, "Your session ended. Please log in again."); }
+  if (response.status === 503) {
+    let detail = "Customer login is not configured";
+    try { const data = await response.json(); if (data && typeof data.detail === "string") detail = data.detail; } catch { /* no body */ }
+    handleUnavailable(detail);
+    throw new ApiError(503, detail);
+  }
   if (!response.ok) throw new ApiError(response.status, response.status === 404 ? "This photo is not available." : "Could not load this photo.");
   return response.blob();
 }
@@ -106,7 +122,7 @@ function PhoneStep({ initialPhone, message, onPhone, onCode, onFail }) {
     try {
       const answer = await api("/request-code", { method: "POST", body: { phone }, auth: false });
       onCode(phone, answer);
-    } catch (error) { setBusy(false); onFail(phone, error.message); }
+    } catch (error) { setBusy(false); if (error.status !== 503) onFail(phone, error.message); }
   }
 
   return (
@@ -146,7 +162,7 @@ function CodeStep({ phone, answer, message, onVerified, onAnswer, onFail, onChan
   async function onResend() {
     clearInterval(tickRef.current);
     try { onAnswer(await api("/request-code", { method: "POST", body: { phone }, auth: false })); }
-    catch (error) { onFail(error.message); }
+    catch (error) { if (error.status !== 503) onFail(error.message); }
   }
 
   async function onSubmit(event) {
@@ -156,7 +172,7 @@ function CodeStep({ phone, answer, message, onVerified, onAnswer, onFail, onChan
       const result = await api("/verify", { method: "POST", body: { phone, code: inputRef.current.value.trim() }, auth: false });
       clearInterval(tickRef.current);
       onVerified(result.token);
-    } catch (error) { setBusy(false); clearInterval(tickRef.current); onFail(error.message); }
+    } catch (error) { setBusy(false); clearInterval(tickRef.current); if (error.status !== 503) onFail(error.message); }
   }
 
   return (
@@ -215,7 +231,7 @@ function useLoad(load) {
     let alive = true;
     load().then(
       (data) => { if (alive) setState({ data, error: null }); },
-      (error) => { if (alive && error.status !== 401) setState({ data: null, error }); },
+      (error) => { if (alive && error.status !== 401 && error.status !== 503) setState({ data: null, error }); },
     );
     return () => { alive = false; };
   }, []);
@@ -224,13 +240,22 @@ function useLoad(load) {
 
 function Loading() { return <p className="muted">Loading…</p>; }
 
+const APPOINTMENT_STATUS = { confirmed: "Confirmed", completed: "Completed", cancelled: "Cancelled" };
+const appointmentStatusLabel = (status) => APPOINTMENT_STATUS[status] || status;
+
+function appointmentChip(a) {
+  if (a.status === "cancelled") return ["Cancelled", "muted"];
+  if (a.status === "completed" || !a.upcoming) return ["Done", "muted"];
+  return ["Confirmed", "ok"];
+}
+
 function AppointmentCard({ a, me }) {
-  const cancelled = a.status !== "confirmed";
+  const [chipText, chipKind] = appointmentChip(a);
   return (
     <article className="card">
       <div className="row row--between">
         <h3>{a.purpose || "Appointment"}</h3>
-        <Chip text={cancelled ? "Cancelled" : (a.upcoming ? "Confirmed" : "Done")} kind={cancelled ? "muted" : (a.upcoming ? "ok" : "muted")} />
+        <Chip text={chipText} kind={chipKind} />
       </div>
       <p className="muted">{`${when(a.start_at, me && me.timezone)} – ${new Date(a.end_at).toLocaleTimeString(undefined, { timeStyle: "short", timeZone: me && me.timezone })}`}</p>
     </article>
@@ -265,7 +290,7 @@ function RequestCard({ r, me }) {
         </dl>
       ) : null}
       {r.preferred_time ? <p className="small muted" style={{ marginTop: ".75rem" }}>{`Preferred time: ${r.preferred_time}`}</p> : null}
-      {r.appointment ? <p className="small" style={{ marginTop: ".75rem" }}>{`Visit: ${when(r.appointment.start_at, timezone)} (${r.appointment.status})`}</p> : null}
+      {r.appointment ? <p className="small" style={{ marginTop: ".75rem" }}>{`Visit: ${when(r.appointment.start_at, timezone)} (${appointmentStatusLabel(r.appointment.status)})`}</p> : null}
     </article>
   );
 }
@@ -433,8 +458,8 @@ function Panel({ tab, me, onTab, onForgotten }) {
 }
 
 function PortalApp() {
-  // screen: "login" | "loading" | "error" | "app"
-  const [screen, setScreen] = useState(session.token ? "loading" : "login");
+  // screen: "login" | "loading" | "error" | "off" | "app"
+  const [screen, setScreen] = useState("loading");
   const [errorMessage, setErrorMessage] = useState("");
   const [me, setMe] = useState(null);
   // `n` changes on every show(), so a tab (or the same tab) is loaded afresh.
@@ -451,6 +476,13 @@ function PortalApp() {
     setScreen("login");
   }
 
+  function showOff(message) {
+    session.token = null;
+    setMe(null);
+    setErrorMessage(message || "Customer login is not configured");
+    setScreen("off");
+  }
+
   function signOut() {
     session.token = null;
     showLogin();
@@ -459,10 +491,12 @@ function PortalApp() {
   async function start() {
     setScreen("loading");
     signedOutHandled = false;
+    unavailableHandled = false;
     let result;
     try {
       result = await api("/me");
     } catch (error) {
+      if (error.status === 503) { showOff(error.message); return; }
       if (error.status !== 401) { setErrorMessage(error.message); setScreen("error"); }
       return;
     }
@@ -471,11 +505,29 @@ function PortalApp() {
     show(tabRef.current);
   }
 
+  // GET /v1/portal/me with no token: 503 when the portal is off, 401 when it is on.
+  async function probe() {
+    setScreen("loading");
+    signedOutHandled = false;
+    unavailableHandled = false;
+    if (session.token) { await start(); return; }
+    try {
+      await api("/me", { auth: false });
+      showLogin();
+    } catch (error) {
+      if (error.status === 503) { showOff(error.message); return; }
+      if (error.status === 401) { showLogin(); return; }
+      setErrorMessage(error.message);
+      setScreen("error");
+    }
+  }
+
   onSignedOut = signOut;
+  onUnavailable = showOff;
 
   useEffect(() => {
-    if (session.token) start();
-    return () => { onSignedOut = () => {}; };
+    probe();
+    return () => { onSignedOut = () => {}; onUnavailable = () => {}; };
   }, []);
 
   return (
@@ -492,7 +544,13 @@ function PortalApp() {
 
       <main id="app" className="page" aria-live="polite">
         {screen === "login" ? <Login onVerified={(token) => { session.token = token; start(); }} />
-          : screen === "loading" ? <p className="muted">Loading your details…</p>
+          : screen === "loading" ? <p className="muted">{session.token ? "Loading your details…" : "Loading…"}</p>
+          : screen === "off" ? (
+            <section className="card card--narrow">
+              <h1>{errorMessage}</h1>
+              <p className="muted">This portal is not available right now.</p>
+            </section>
+          )
           : screen === "error" ? <Notice text={errorMessage} kind="error" />
           : (
             <>
