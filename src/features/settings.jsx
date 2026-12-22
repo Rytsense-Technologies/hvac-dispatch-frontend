@@ -1,4 +1,5 @@
-// Settings: workspace profile, hours, alerts, connected systems, team access, billing & payments, and integrations.
+// Settings: workspace profile, hours, alerts, connected systems, team access, billing & payments, integrations,
+// dispatch rules, service area, live transfer, lead consent, retention, and the weekly report.
 // Wired to the real /v1/settings API throughout - no sample data: an empty section shows an honest
 // "Nothing set up yet" state with the action to fill it in, never invented names or numbers.
 import { useEffect, useState } from 'react';
@@ -6,6 +7,7 @@ import { api, setCsrf } from '../lib/api.js';
 import { can } from '../lib/session.js';
 import { toast } from '../components/index.js';
 import { JobberCard, GoHighLevelCard } from './leads.jsx';
+import SettingsExtras from './settingsExtras.jsx';
 
 const DAY_LABELS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
 
@@ -209,6 +211,10 @@ export default function Settings() {
     loadSettings();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const loadSetup = () => {
+    api('/v1/settings/setup').then((res) => setSetup(res)).catch(() => setSetup(null));
+  };
 
   useEffect(() => {
     if (!allowed) return undefined;
@@ -465,6 +471,7 @@ export default function Settings() {
             {setup.steps.map((step, i) => {
               const label = step.label || step.title || step.text || `Step ${i + 1}`;
               const href = step.href || step.link || step.url;
+              const areaStep = (step.id || step.key) === 'service_area';
               return (
                 <div key={step.key || step.id || label} style={{ ...boxStyle, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                   <span>
@@ -472,8 +479,11 @@ export default function Settings() {
                       {step.done ? '✓' : '○'}
                     </span>
                     {label}
+                    {step.detail ? <span className="muted" style={{ display: 'block', marginLeft: 22, fontSize: '0.8rem' }}>{step.detail}</span> : null}
                   </span>
-                  {!step.done && href ? (
+                  {!step.done && areaStep ? (
+                    <a className="settings-btn" href="#where-you-work">Go</a>
+                  ) : !step.done && href ? (
                     <a className="settings-btn" href={href}>Go</a>
                   ) : null}
                 </div>
@@ -492,6 +502,8 @@ export default function Settings() {
         <SettingsRow title="Team access" subtitle={teamSummaryText(team)} onAction={openTeam} />
         <SettingsRow title="Your password" subtitle="Change your own sign-in password" actionLabel="Change" onAction={() => { setPwText(''); setActiveModal('password'); }} />
       </div>
+
+      <SettingsExtras profile={profile} onSetupReload={loadSetup} />
 
       {/* Card 2: Billing & payments */}
       <div className="settings-card">

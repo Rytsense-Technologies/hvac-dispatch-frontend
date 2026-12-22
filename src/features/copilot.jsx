@@ -184,7 +184,7 @@ function ConfirmationBox({ confirmation }) {
 }
 
 // The reply is a sentence plus FACTS from the backend: tables, options, and (for a change) a preview with a confirm step.
-function ResultView({ data, names }) {
+function ResultView({ data, names, showConfirmation = true }) {
   if (!data || !Object.keys(data).length) return null;
   const name = (id) => names[id] || `${short(id)}…`;
   const parts = [];
@@ -336,7 +336,7 @@ function ResultView({ data, names }) {
     );
   }
 
-  if (data.confirmation) {
+  if (showConfirmation && data.confirmation) {
     parts.push(<ConfirmationBox key="confirmation" confirmation={data.confirmation} />);
   }
 
@@ -383,6 +383,8 @@ export default function Copilot() {
   const openSeq = useRef(0);
   const threadsSeq = useRef(0);
   const [suggestionChips, setSuggestionChips] = useState(() => liveSuggestionChips());
+  // Company switch "AI Coworker actions and live voice" off: typed chat stays, confirm cards do not.
+  const [coworkerActionsOn, setCoworkerActionsOn] = useState(true);
 
   const setThread = (id) => {
     threadRef.current = id;
@@ -479,6 +481,18 @@ export default function Copilot() {
       .catch(() => {
         setSuggestionChips(liveSuggestionChips());
       });
+    api('/v1/agents')
+      .then((payload) => {
+        const coworker = (payload?.agents || []).find((agent) => agent.id === 'coworker');
+        if (coworker && (coworker.status === 'paused' || coworker.status === 'off')) setCoworkerActionsOn(false);
+      })
+      .catch(() => {});
+    api('/v1/copilot/voice/usage')
+      .then(() => {})
+      .catch((error) => {
+        // 409: typed coworker actions are off (COPILOT_AGENT_ENABLED). 404 is live voice off, handled by Talk.
+        if (error.status === 409) setCoworkerActionsOn(false);
+      });
     return () => {
       openSeq.current += 1;
       threadsSeq.current += 1;
@@ -510,7 +524,7 @@ export default function Copilot() {
           <div key={m.id} className={`agent-banner coworker-turn coworker-turn--${m.role}`}>
             <strong>{m.role === 'user' ? 'You' : 'Assistant'}: </strong>
             <span>{m.content}</span>
-            {m.role === 'assistant' ? <ResultView data={m.data} names={m.names} /> : null}
+            {m.role === 'assistant' ? <ResultView data={m.data} names={m.names} showConfirmation={coworkerActionsOn} /> : null}
           </div>
         ))}
         {waiting ? (
@@ -540,9 +554,10 @@ export default function Copilot() {
                 <CoworkerVoiceButton
                   startPath="/v1/copilot/voice/session"
                   stopPath="/v1/copilot/voice/session"
+                  usagePath="/v1/copilot/voice/usage"
                   threadId={thread}
                   onThreadId={onVoiceThreadId}
-                  renderConfirmation={(confirmation) => <ConfirmationBox confirmation={confirmation} />}
+                  renderConfirmation={coworkerActionsOn ? (confirmation) => <ConfirmationBox confirmation={confirmation} /> : undefined}
                   renderCall={(call) => <a className="btn btn--outline btn--small" href={`tel:${call.phone}`}>{call.label}</a>}
                   label="Talk"
                 />

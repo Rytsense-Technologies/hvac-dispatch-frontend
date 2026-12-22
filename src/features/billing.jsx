@@ -2,13 +2,14 @@
 // Quote: draft -> sent -> accepted -> invoice (draft -> issued -> paid). The customer answers and pays through a private link; staff can also
 // record a phone answer and money received in person. Every amount is whole paise/cents; every payment action carries its own Idempotency-Key.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../lib/api.js';
+import { api, download, saveBlob } from '../lib/api.js';
 import { formatDateTime, formatDay, todayIn, parseMoney, parsePercent, formatMinor, minorToInput, bpsToInput, newKey } from '../lib/format.js';
 import { can } from '../lib/session.js';
 import { useEvery } from '../lib/hooks.js';
 import { Badge, Spinner, Note, Empty, ErrorBox, PageHeader, DataTable, Field, Select, Details, toast, Overlay, ActionButton, Button, StatGrid, Tabs, VoiceComposer } from '../components/index.js';
 import JobSheets from './jobSheets.jsx';
 import VisitsToQuote from './visitsToQuote.jsx';
+import PriceBook, { PriceBookPicker } from './priceBook.jsx';
 
 const QUOTE_TONE = { draft: 'neutral', sent: 'info', accepted: 'good', declined: 'bad', expired: 'warn', void: 'bad' };
 const INVOICE_TONE = { draft: 'neutral', unpaid: 'info', partial: 'warn', overdue: 'bad', paid: 'good', void: 'bad', credited: 'info' };
@@ -18,6 +19,12 @@ const canWriteQuotes = () => can('dispatcher', 'admin');
 const canSend = () => can('dispatcher', 'approver', 'admin');
 const canTakePayment = () => can('dispatcher', 'approver', 'admin');
 const canRefund = () => can('approver', 'admin');
+const canIssueCredit = () => can('approver', 'admin');
+
+async function downloadPdf(path, filename) {
+  const blob = await download(path);
+  saveBlob(blob, filename);
+}
 
 // ---- "Preview as customer": the PDF the customer gets, in the company's own format (logo, address, notes, terms) ----
 
@@ -103,7 +110,17 @@ export function QuoteEditor({ quote, jobId, target, currency, onSaved, onClose }
   const [discount, setDiscount] = useState(editing ? minorToInput(quote.discount_minor) : '0');
   const [notes, setNotes] = useState(editing ? quote.notes || '' : '');
   const [usePriceBook, setUsePriceBook] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [bookOn, setBookOn] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    let current = true;
+    api('/v1/billing/price-book', { params: { limit: 1 } })
+      .then(() => { if (current) setBookOn(true); })
+      .catch((e) => { if (current) setBookOn(e.status !== 404); });
+    return () => { current = false; };
+  }, []);
 
   const save = async () => {
     setError('');
@@ -134,7 +151,10 @@ export function QuoteEditor({ quote, jobId, target, currency, onSaved, onClose }
               onRemove={() => setLines((all) => all.filter((l) => l.key !== line.key))} />
           ))}
         </div>
-        <Button className="btn btn--outline btn--small" onClick={() => setLines((all) => [...all, newLine()])}>+ Add a line</Button>
+        <div className="row wrap">
+          <Button className="btn btn--outline btn--small" onClick={() => setLines((all) => [...all, newLine()])}>+ Add a line</Button>
+          {bookOn ? <Button className="btn btn--outline btn--small" onClick={() => setPicking(true)}>Add from price book</Button> : null}
+        </div>
         {!editing ? (
           <label className="check">
             <input type="checkbox" id="pricebook" checked={usePriceBook} onChange={(e) => setUsePriceBook(e.target.checked)} />
@@ -152,6 +172,16 @@ export function QuoteEditor({ quote, jobId, target, currency, onSaved, onClose }
         <p className="note note--bad" role="alert" hidden={!error}>{error}</p>
         <div className="right"><ActionButton className="btn btn--primary" action={save}>{editing ? 'Save changes' : 'Create the quote'}</ActionButton></div>
       </div>
+      {picking ? (
+        <PriceBookPicker currency={currency} onClose={() => setPicking(false)} onAdd={(bookLines) => {
+          setUsePriceBook(false);
+          setLines((all) => {
+            const blank = all.length === 1 && !all[0].description.trim() && !all[0].price;
+            const next = bookLines.map((line) => newLine(line));
+            return blank ? next : [...all, ...next];
+          });
+        }} />
+      ) : null}
     </Overlay>
   );
 }
@@ -238,6 +268,7 @@ export function QuotePanel({ id, reload, onClose }) {
   const act = (label, cls, fn) => actions.push(<ActionButton key={label} className={`btn ${cls}`} action={fn}>{label}</ActionButton>);
   if (q) {
     act('Preview as customer', 'btn--outline', async () => previewPdf('quotes', q.id));
+    act('Download PDF', 'btn--outline', async () => downloadPdf(`/v1/billing/quotes/${q.id}/pdf`, `${q.number || 'quote'}.pdf`));
     if (q.status === 'draft' && canWriteQuotes()) act('Change', 'btn--outline', async () => setEditing(q));
     if (q.status === 'draft' && canSend()) act('Send to the customer', 'btn--primary', async () => {
       const sent = await api(`/v1/billing/quotes/${q.id}/send`, { method: 'POST', body: {} });
@@ -344,6 +375,31 @@ function PaymentDialog({ inv, refresh, onClose }) {
   );
 }
 
+function CreditNoteDialog({ inv, refresh, onClose }) {
+  const [amount, setAmount] = useState(minorToInput(inv.balance_minor));
+  const [reason, setReason] = useState('');
+  const [key] = useState(() => newKey());
+  const go = async () => {
+    const minor = parseMoney(amount);
+    if (minor === null || minor <= 0 || !reason.trim()) { toast('Enter the amount and the reason.', 'warn'); return; }
+    if (minor > inv.balance_minor) { toast(`That is more than the balance of ${inv.balance}.`, 'warn'); return; }
+    await api(`/v1/billing/invoices/${inv.id}/credit-notes`, { method: 'POST', headers: { 'Idempotency-Key': key }, body: { amount_minor: minor, reason: reason.trim() } });
+    toast('Credit note issued.');
+    onClose();
+    await refresh();
+  };
+  return (
+    <Overlay title="Issue a credit note" onClose={onClose}>
+      <div className="stack">
+        <p className="muted">{`Balance: ${inv.balance}. The amount includes tax. The server works out the tax share; this screen does not calculate tax. Never more than is still owed.`}</p>
+        <Field label={`Amount (${inv.currency})`}><input type="text" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" aria-label="Credit amount" /></Field>
+        <Field label="Reason (required)"><textarea rows={3} maxLength={1000} aria-label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+        <div className="right"><ActionButton className="btn btn--primary" action={go}>Issue credit note</ActionButton></div>
+      </div>
+    </Overlay>
+  );
+}
+
 function RefundDialog({ inv, payment, refresh, onClose }) {
   const [amount, setAmount] = useState(minorToInput(payment.amount_minor));
   const [method, setMethod] = useState('cash');
@@ -378,6 +434,7 @@ export function InvoicePanel({ id, reload, onClose }) {
   const [extra, setExtra] = useState(null);
   const [paying, setPaying] = useState(null);
   const [refunding, setRefunding] = useState(null);
+  const [crediting, setCrediting] = useState(false);
   const [texts, setTexts] = useState({ status: 'idle', items: [] });
   const seq = useRef(0);
 
@@ -410,6 +467,7 @@ export function InvoicePanel({ id, reload, onClose }) {
   const act = (label, cls, fn) => actions.push(<ActionButton key={label} className={`btn ${cls}`} action={fn}>{label}</ActionButton>);
   if (inv) {
     act('Preview as customer', 'btn--outline', async () => previewPdf('invoices', inv.id));
+    act('Download PDF', 'btn--outline', async () => downloadPdf(`/v1/billing/invoices/${inv.id}/pdf`, `${inv.number || 'invoice'}.pdf`));
     if (inv.status === 'draft' && canWriteQuotes()) act('Issue the invoice', 'btn--primary', async () => {
       const issued = await api(`/v1/billing/invoices/${inv.id}/issue`, { method: 'POST', body: {} });
       toast(`Invoice ${issued.number} issued. Copy the customer's link below.`);
@@ -420,6 +478,7 @@ export function InvoicePanel({ id, reload, onClose }) {
       toast(`Texted invoice ${sent.number} to the phone ending ${sent.phone_suffix}.`);
       await loadTexts();
     });
+    if (inv.status === 'issued' && inv.balance_minor > 0 && canIssueCredit()) act('Issue credit note', 'btn--outline', async () => setCrediting(true));
     if (inv.status === 'issued' && canTakePayment()) {
       act('Record a payment received', 'btn--primary', async () => setPaying(inv));
       act('Online payment link', 'btn--outline', async () => {
@@ -442,6 +501,7 @@ export function InvoicePanel({ id, reload, onClose }) {
     p.method, <span><Badge text={p.status} tone={p.status === 'succeeded' ? 'good' : p.status === 'review' ? 'warn' : p.status === 'pending' ? 'info' : 'bad'} /></span>,
     p.reference || p.note || '', p.recorded_by,
     p.kind === 'payment' && ['succeeded', 'review'].includes(p.status) && canRefund() ? <Button className="btn btn--ghost btn--small" onClick={() => setRefunding({ inv, payment: p })}>Refund</Button> : '']) : [];
+  const notes = inv?.credit_notes || [];
 
   return (
     <>
@@ -457,8 +517,16 @@ export function InvoicePanel({ id, reload, onClose }) {
               </div>
               {extra}
               <LinesTable doc={inv} />
-              <Details rows={[['Paid so far', formatMinor(inv.paid_minor, inv.currency)], ['Balance', <strong>{inv.balance}</strong>], ['Due', inv.due_date && formatDay(`${inv.due_date}T12:00:00Z`)],
+              <Details rows={[['Paid so far', formatMinor(inv.paid_minor, inv.currency)], ['Credited', formatMinor(inv.credited_minor || 0, inv.currency)], ['Balance', <strong>{inv.balance}</strong>], ['Due', inv.due_date && formatDay(`${inv.due_date}T12:00:00Z`)],
                 ['Issued', inv.issued_at && `${formatDateTime(inv.issued_at)} by ${inv.issued_by}`], ['Paid in full', inv.paid_at && formatDateTime(inv.paid_at)], ['Note', inv.notes], ['Why void', inv.void_reason]]} />
+              {notes.length ? (
+                <>
+                  <h3>Credit notes</h3>
+                  <DataTable label="Credit notes" head={['Number', 'Amount', 'Reason', 'When', 'By', '']}
+                    rows={notes.map((n) => [n.number, n.total, n.reason, formatDateTime(n.created_at), n.created_by,
+                      <ActionButton key={n.id} className="btn btn--outline btn--small" action={() => downloadPdf(`/v1/billing/credit-notes/${n.id}/pdf`, `${n.number || 'credit-note'}.pdf`)}>PDF</ActionButton>])} />
+                </>
+              ) : null}
               {texts.status === 'ready' && texts.items.length ? (
                 <>
                   <h3>Texts sent</h3>
@@ -479,6 +547,7 @@ export function InvoicePanel({ id, reload, onClose }) {
       </Overlay>
       {paying ? <PaymentDialog inv={paying} refresh={refresh} onClose={() => setPaying(null)} /> : null}
       {refunding ? <RefundDialog inv={refunding.inv} payment={refunding.payment} refresh={refresh} onClose={() => setRefunding(null)} /> : null}
+      {crediting && inv ? <CreditNoteDialog inv={inv} refresh={refresh} onClose={() => setCrediting(false)} /> : null}
     </>
   );
 }
@@ -687,6 +756,44 @@ function VoiceInvoiceDialog({ onClose, onCreated }) {
 const quoteOptions = [['', 'Any status'], ['draft', 'Draft'], ['sent', 'Sent'], ['accepted', 'Accepted'], ['declined', 'Declined'], ['expired', 'Expired'], ['void', 'Void']];
 const invoiceOptions = [['', 'Any status'], ['draft', 'Draft'], ['issued', 'Issued (owing)'], ['paid', 'Paid'], ['void', 'Void'], ['overdue', 'Overdue only']];
 
+function CreditNotes({ tick, onOpenInvoice, onUnavailable }) {
+  const [state, setState] = useState({ loading: true });
+  const seq = useRef(0);
+
+  useEffect(() => {
+    seq.current += 1;
+    const mine = seq.current;
+    setState({ loading: true });
+    (async () => {
+      try {
+        const { credit_notes: notes } = await api('/v1/billing/credit-notes', { params: { limit: 200 } });
+        if (mine === seq.current) setState({ notes });
+      } catch (error) {
+        if (mine !== seq.current) return;
+        if (error.status === 404) { onUnavailable?.(); setState({ off: true }); return; }
+        setState({ error });
+      }
+    })();
+    return () => { seq.current += 1; };
+  }, [tick, onUnavailable]);
+
+  if (state.loading) return <Spinner />;
+  if (state.off) return null;
+  if (state.error) return <ErrorBox error={state.error} />;
+  if (!state.notes.length) return <Empty text="No credit notes yet. Open an issued invoice that is still owed to issue one." />;
+  return (
+    <DataTable
+      label="Credit notes"
+      head={['Number', 'Amount', 'Reason', 'Invoice', 'When', 'By', '']}
+      rows={state.notes.map((n) => [n.number, n.total, n.reason, n.invoice_id ? n.invoice_id.slice(0, 8) : '-', formatDateTime(n.created_at), n.created_by,
+        <span key={n.id} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+          <ActionButton className="btn btn--outline btn--small" action={() => downloadPdf(`/v1/billing/credit-notes/${n.id}/pdf`, `${n.number || 'credit-note'}.pdf`)}>PDF</ActionButton>
+        </span>])}
+      onRow={(_, i) => onOpenInvoice(state.notes[i].invoice_id)}
+    />
+  );
+}
+
 export default function Billing() {
   const [tab, setTab] = useState('quotes');
   const [status, setStatus] = useState('');
@@ -696,11 +803,42 @@ export default function Billing() {
   const [list, setList] = useState({ loading: true });
   const [tick, setTick] = useState(0);
   const [view, setView] = useState(null); // { kind: 'new' | 'editor' | 'quote' | 'invoice' | 'voice', ... }
+  const [priceBookOn, setPriceBookOn] = useState(false);
+  const [creditNotesOn, setCreditNotesOn] = useState(false);
   const summarySeq = useRef(0);
   const listSeq = useRef(0);
 
   const reloadAll = useCallback(() => setTick((t) => t + 1), []);
   useEvery(reloadAll, 60000);
+  const hidePriceBook = useCallback(() => setPriceBookOn(false), []);
+  const hideCreditNotes = useCallback(() => setCreditNotesOn(false), []);
+
+  useEffect(() => {
+    let current = true;
+    (async () => {
+      try {
+        await api('/v1/billing/price-book', { params: { limit: 1 } });
+        if (current) setPriceBookOn(true);
+      } catch (error) {
+        if (!current) return;
+        setPriceBookOn(error.status !== 404);
+      }
+    })();
+    (async () => {
+      try {
+        await api('/v1/billing/credit-notes', { params: { limit: 1 } });
+        if (current) setCreditNotesOn(true);
+      } catch (error) {
+        if (!current) return;
+        setCreditNotesOn(error.status !== 404);
+      }
+    })();
+    return () => { current = false; };
+  }, [tick]);
+
+  useEffect(() => {
+    if ((tab === 'price-book' && !priceBookOn) || (tab === 'credit-notes' && !creditNotesOn)) setTab('quotes');
+  }, [tab, priceBookOn, creditNotesOn]);
 
   useEffect(() => {
     summarySeq.current += 1;
@@ -719,7 +857,7 @@ export default function Billing() {
   }, [tick]);
 
   useEffect(() => {
-    if (tab === 'job-sheets' || tab === 'visits') return undefined;
+    if (tab === 'job-sheets' || tab === 'visits' || tab === 'price-book' || tab === 'credit-notes') return undefined;
     listSeq.current += 1;
     const mine = listSeq.current;
     setList({ loading: true });
@@ -771,9 +909,18 @@ export default function Billing() {
         <Note tone="warn" text={`Your quotes and invoices have no company ${summary.profile_missing.map((m) => MISSING_WORDS[m] || m).join(', ')} yet. ${can('admin') ? 'Add it in Settings → Business profile.' : 'Ask an admin to add it in Settings → Business profile.'}`} />
       ) : null}
       {summary ? <StatGrid items={[['Invoiced (30 days)', summary.invoiced.total], ['Collected (net)', summary.collected.net], ['Still owed', summary.outstanding.balance], ['Overdue', summary.overdue.balance],
+        ['Credited (30 days)', summary.credited?.total || '-'],
         ['Quotes accepted', summary.quotes.accept_rate === null ? '-' : `${Math.round(summary.quotes.accept_rate * 100)}%`], ['Payments to review', summary.payments_needing_review]]} /> : null}
-      <Tabs options={[['visits', 'Visits to quote'], ['quotes', 'Quotes'], ['invoices', 'Invoices'], ['job-sheets', 'Job sheets']]} value={tab} onChange={(id) => { setTab(id); setStatus(''); setOverdue(false); }} />
-      {tab === 'visits' ? <VisitsToQuote tick={tick} onWrite={(jobId) => setView({ kind: 'editor', jobId })} onWriteFor={(target) => setView({ kind: 'editor', target })} onOpenQuote={openQuote} /> : tab === 'job-sheets' ? <JobSheets /> : (
+      <Tabs options={[
+        ['visits', 'Visits to quote'], ['quotes', 'Quotes'], ['invoices', 'Invoices'], ['job-sheets', 'Job sheets'],
+        ...(priceBookOn ? [['price-book', 'Price book']] : []),
+        ...(creditNotesOn ? [['credit-notes', 'Credit notes']] : []),
+      ]} value={tab} onChange={(id) => { setTab(id); setStatus(''); setOverdue(false); }} />
+      {tab === 'visits' ? <VisitsToQuote tick={tick} onWrite={(jobId) => setView({ kind: 'editor', jobId })} onWriteFor={(target) => setView({ kind: 'editor', target })} onOpenQuote={openQuote} />
+        : tab === 'job-sheets' ? <JobSheets />
+        : tab === 'price-book' ? <PriceBook tick={tick} onUnavailable={hidePriceBook} />
+        : tab === 'credit-notes' ? <CreditNotes tick={tick} onUnavailable={hideCreditNotes} onOpenInvoice={(id) => setView({ kind: 'invoice', id })} />
+        : (
         <>
           <div className="toolbar">
             <Select options={tab === 'quotes' ? quoteOptions : invoiceOptions} value={overdue ? 'overdue' : status} aria-label="Status"
