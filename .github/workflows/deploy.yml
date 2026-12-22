@@ -23,6 +23,8 @@ jobs:
 
     steps:
       - name: Deploy Frontend Container
+        env:
+          INPUT_BRANCH: ${{ github.event.inputs.branch }}
         run: |
           set -e
           echo "=========================================================="
@@ -31,7 +33,12 @@ jobs:
 
           FRONTEND_DIR="/home/ubuntu/hvac/hvac-dispatch-frontend"
           COMPOSE_DIR="/home/ubuntu/hvac/hvac-voice-dispatch"
-          TARGET_BRANCH="${{ github.event.inputs.branch || 'main' }}"
+          TARGET_BRANCH="${INPUT_BRANCH:-main}"
+          # Only allow plain branch names, so a crafted input can't run shell commands.
+          if ! printf '%s' "$TARGET_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || [ "${TARGET_BRANCH#-}" != "$TARGET_BRANCH" ]; then
+            echo "❌ Invalid branch name: refusing to deploy"
+            exit 1
+          fi
 
           cd "$FRONTEND_DIR"
           echo "📂 Frontend directory: $(pwd)"

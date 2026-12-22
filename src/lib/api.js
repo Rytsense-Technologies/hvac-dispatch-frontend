@@ -31,6 +31,8 @@ function messageFrom(body, status) {
 
 export async function api(path, { method = 'GET', params, body, headers = {} } = {}) {
   const url = new URL(path, window.location.origin);
+  // Some paths come from API data (task and automation buttons): never send the CSRF token or session to another address.
+  if (url.origin !== window.location.origin) throw new ApiError('That link points outside this site.', 0);
   for (const [key, value] of Object.entries(params || {})) if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, value);
   const options = { method, headers: { Accept: 'application/json', ...headers }, credentials: 'same-origin' };
   if (method !== 'GET' && csrfToken) options.headers['X-CSRF-Token'] = csrfToken;

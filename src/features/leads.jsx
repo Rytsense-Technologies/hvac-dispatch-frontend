@@ -179,8 +179,10 @@ export function JobberCard() {
     setPopupUrl(null);
     const out = await api('/v1/jobber/connect', { method: 'POST' });
     if (!out?.url) { toast('Jobber did not return a connection link.', 'bad'); return; }
-    const win = window.open(out.url, '_blank', 'noopener');
+    // With 'noopener' window.open always returns null, which read as a blocked popup; open normally and cut the link instead.
+    const win = window.open(out.url, '_blank');
     if (win) {
+      win.opener = null;
       toast('Jobber authorization opened in a new tab.');
       startPolling();
     } else {
@@ -266,8 +268,10 @@ export function GoHighLevelCard() {
     setPopupUrl(null);
     const out = await api('/v1/ghl/connect', { method: 'POST' });
     if (!out?.url) { toast('GoHighLevel did not return a connection link.', 'bad'); return; }
-    const win = window.open(out.url, '_blank', 'noopener');
+    // With 'noopener' window.open always returns null, which read as a blocked popup; open normally and cut the link instead.
+    const win = window.open(out.url, '_blank');
     if (win) {
+      win.opener = null;
       toast('GoHighLevel opened in a new tab. Pick your account there, click Allow, then come back and press Refresh.');
     } else {
       setPopupUrl(out.url);
