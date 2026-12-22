@@ -426,6 +426,9 @@ function getInitials(name) {
 function Shell({ timezone, onSignOut }) {
   const path = usePathname();
   const [agents, setAgents] = useState(null); // {active, total} once /v1/agents answers; stays null (hidden counts) on any failure
+  // null until GET /v1/care/due answers. 404 means care is off: hide the nav item and do not mount the page.
+  // 403 is a role refusal, not "off". Probe due (any staff), not settings (a viewer gets 403).
+  const [careOn, setCareOn] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const menuRef = useRef(null);
@@ -447,6 +450,26 @@ function Shell({ timezone, onSignOut }) {
       live = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (session.role === 'technician') return undefined;
+    let live = true;
+    api('/v1/care/due')
+      .then(() => { if (live) setCareOn(true); })
+      .catch((error) => {
+        if (!live) return;
+        setCareOn(error.status !== 404);
+      });
+    return () => {
+      live = false;
+    };
+  }, [path]);
+
+  useEffect(() => {
+    if (careOn === false && findSection(sectionIdFromPath(path.split('?')[0])).id === 'care') {
+      navigate('/overview', { replace: true });
+    }
+  }, [careOn, path]);
 
   useEffect(() => {
     if (!menuOpen && !moreOpen) return;
@@ -511,11 +534,12 @@ function Shell({ timezone, onSignOut }) {
     );
   }
 
-  const visibleNav = NAV_ITEMS.filter(itemAllowed);
+  const careVisible = (item) => item.id !== 'care' || careOn === true;
+  const visibleNav = NAV_ITEMS.filter(itemAllowed).filter(careVisible);
   const workspaceNav = visibleNav.filter((item) => item.group !== 'manage');
   const manageNav = visibleNav.filter((item) => item.group === 'manage');
   const mobilePrimary = MOBILE_PRIMARY.filter(itemAllowed);
-  const mobileMore = MOBILE_MORE.filter(itemAllowed);
+  const mobileMore = MOBILE_MORE.filter(itemAllowed).filter(careVisible);
   const moreActive = mobileMore.some((item) => item.id === section.id || (item.id === 'settings' && (section.id === 'automation' || section.id === 'usage' || section.id === 'payments')));
   const visibleSectionTabs = sectionTabs
     ? sectionTabs.filter((tab) => allowedIn(findSection(tab.id)))
@@ -602,7 +626,9 @@ function Shell({ timezone, onSignOut }) {
               value={section.id}
             />
           ) : null}
-          {allowed ? (
+          {section.id === 'care' && careOn !== true ? (
+            careOn === false ? null : <p className="loading" role="status">Loading…</p>
+          ) : allowed ? (
             <SectionBoundary key={`${section.id}${path}`} label={section.label}>
               <Suspense fallback={null}><View /></Suspense>
             </SectionBoundary>
