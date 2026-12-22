@@ -3,13 +3,14 @@
 import { useState, useEffect, useRef } from 'react';
 import { api, setCsrf } from '../lib/api.js';
 import { session } from '../lib/session.js';
-import { formatDateTime, formatTime, formatDay, leaveRangeText, summarizeLeaveResult, parseMoney } from '../lib/format.js';
+import { formatDateTime, formatTime, formatDateOnly, leaveRangeText, summarizeLeaveResult, customLinesForSave } from '../lib/format.js';
 import { toast, Dialog, Button, ActionButton, Spinner, Note, MicButton, VoiceComposer, Tabs } from '../components/index.js';
 import { CoworkerVoiceButton } from './coworkerVoice.jsx';
 
 const PHOTO_KINDS = ['before', 'after', 'other'];
 const PHOTO_KIND_LABEL = { before: 'Before', after: 'After', other: 'Other' };
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
+const PHOTO_RETRY_MS = 30 * 1000; // how often photos waiting for a connection are tried again
 
 const EMPTY_LEAVE_FORM = { date: '', from_time: '', to_time: '', reason: '' };
 
@@ -131,12 +132,6 @@ function segmentClock(segment) {
   return segment?.text || '';
 }
 
-
-// Only a custom line's price is ever typed by hand (price-book prices always come from the price
-// book itself) - this turns that typed decimal string into minor units for the save body.
-function priceToMinor(text) {
-  return parseMoney(text) ?? 0;
-}
 
 // An unverified job's latitude/longitude are only an approximate stand-in - no pin or route from
 // them until the address is confirmed. Text-address search is always safe to show instead.
@@ -311,8 +306,11 @@ export default function TechPortal() {
   // Set when "Take a before/after photo" opens the picker for a gated step, so a successful upload
   // (immediate, or later via the offline queue) can go on to send that same step automatically.
   const pendingStepActionRef = useRef(null);
-  // Offline uploads kept in memory only (lost on reload); flushed once the browser reports 'online'.
+  // Uploads that failed for lack of a connection, kept in memory only (a reload loses them, so leaving the page
+  // asks first). Retried when the browser reports 'online', when the app comes back into view, and every
+  // PHOTO_RETRY_MS: on a weak signal the phone may never report itself offline at all.
   const pendingUploadsRef = useRef([]);
+  const flushingRef = useRef(false); // one retry pass at a time, so no photo is sent twice
   const syncPendingPhotoCount = () => setPendingPhotoCount(pendingUploadsRef.current.length);
 
   // Voice actions card (Part 2): a proposal (from /voice-actions) waiting to be ticked through and
@@ -650,7 +648,7 @@ export default function TechPortal() {
       if (error.status === 0) {
         pendingUploadsRef.current.push({ jobId, kind, file, caption, stepAction });
         syncPendingPhotoCount();
-        toast('Offline - this photo will upload once you are back online.', 'bad');
+        toast('No connection - this photo will upload as soon as the signal is back. Keep this page open.', 'bad');
       } else {
         toast(error.message, 'bad');
       }
@@ -708,6 +706,15 @@ export default function TechPortal() {
 
   useEffect(() => {
     const flushPending = async () => {
+      if (flushingRef.current) return;
+      flushingRef.current = true;
+      try {
+        await sendPendingUploads();
+      } finally {
+        flushingRef.current = false;
+      }
+    };
+    const sendPendingUploads = async () => {
       while (pendingUploadsRef.current.length) {
         const item = pendingUploadsRef.current[0];
         try {
@@ -728,7 +735,7 @@ export default function TechPortal() {
               .catch((error) => toast(error.message, 'bad'));
           }
         } catch (error) {
-          if (error.status === 0) break; // still offline; try again on the next 'online' event
+          if (error.status === 0) break; // still no connection; the next retry tries again
           // Any other failure (409, 413, 415...) is this one photo's problem, not everyone else's
           // waiting behind it - drop it and keep going, with its own message shown.
           pendingUploadsRef.current.shift();
@@ -737,8 +744,23 @@ export default function TechPortal() {
         }
       }
     };
+    const onVisible = () => { if (!document.hidden) flushPending(); };
+    const retry = setInterval(() => { if (pendingUploadsRef.current.length && !document.hidden) flushPending(); }, PHOTO_RETRY_MS);
+    // A photo still waiting (and the start or finish step waiting on it) would be lost: ask before leaving.
+    const warnBeforeLeaving = (event) => {
+      if (!pendingUploadsRef.current.length) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
     window.addEventListener('online', flushPending);
-    return () => window.removeEventListener('online', flushPending);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('beforeunload', warnBeforeLeaving);
+    return () => {
+      window.removeEventListener('online', flushPending);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('beforeunload', warnBeforeLeaving);
+      clearInterval(retry);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeJobId]);
 
@@ -957,11 +979,13 @@ export default function TechPortal() {
 
   const saveSheet = async () => {
     if (sheetNoCharge && !sheetNoChargeReason.trim()) { toast('Give a reason for "Nothing to charge".', 'warn'); return; }
+    const { custom, problem } = customLinesForSave(sheetCustomLines);
+    if (problem) { toast(problem, 'bad'); return; }
     setSheetSaving(true);
     try {
       const body = {
         items: sheetItems.map((it) => ({ item_id: it.item_id, quantity: Number(it.quantity) || 1 })),
-        custom: sheetCustomLines.filter((l) => l.description.trim()).map((l) => ({ description: l.description.trim(), quantity: Number(l.quantity) || 1, unit_price_minor: priceToMinor(l.price) })),
+        custom,
         no_charge: sheetNoCharge,
         no_charge_reason: sheetNoCharge ? sheetNoChargeReason.trim() : null,
         note: sheetNote.trim(),
@@ -1315,7 +1339,7 @@ export default function TechPortal() {
                     >
                       <div>
                         <div style={{ fontSize: '0.84rem', fontWeight: 600, color: '#0f172a' }}>
-                          {formatDay(l.date)}
+                          {formatDateOnly(l.date)}
                         </div>
                         <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
                           {leaveRangeText(l)}

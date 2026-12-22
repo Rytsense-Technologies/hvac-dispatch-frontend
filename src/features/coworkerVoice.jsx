@@ -105,7 +105,9 @@ function CoworkerVoiceDialog({ startPath, stopPath, threadId, onThreadId, render
         else setError(err.message);
         return;
       }
-      if (cancelled) return;
+      // Closed while the start was still on its way: the DELETE sent on close may have reached the server before the session
+      // existed, which would leave it open (and its minutes counted) until its silence timeout. End it now that it does exist.
+      if (cancelled) { api(stopPath, { method: 'DELETE' }).catch(() => {}); return; }
       setUsage(data.usage || null);
       if (data.thread_id) onThreadId?.(data.thread_id);
 

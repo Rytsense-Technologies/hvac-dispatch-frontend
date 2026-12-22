@@ -3,7 +3,7 @@
 // record a phone answer and money received in person. Every amount is whole paise/cents; every payment action carries its own Idempotency-Key.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, download, saveBlob } from '../lib/api.js';
-import { formatDateTime, formatDay, todayIn, parseMoney, parsePercent, formatMinor, minorToInput, bpsToInput, newKey } from '../lib/format.js';
+import { formatDateTime, formatDateOnly, todayIn, parseMoney, parsePercent, formatMinor, minorToInput, bpsToInput, newKey } from '../lib/format.js';
 import { can } from '../lib/session.js';
 import { useEvery } from '../lib/hooks.js';
 import { Badge, Spinner, Note, Empty, ErrorBox, PageHeader, DataTable, Field, Select, Details, toast, Overlay, ActionButton, Button, StatGrid, Tabs, VoiceComposer } from '../components/index.js';
@@ -321,7 +321,7 @@ export function QuotePanel({ id, reload, onClose }) {
               </div>
               {extra}
               <LinesTable doc={q} />
-              <Details rows={[['Valid until', q.valid_until && formatDay(`${q.valid_until}T12:00:00Z`)], ['Created by', q.created_by], ['Sent', q.sent_at && `${formatDateTime(q.sent_at)} by ${q.sent_by}`],
+              <Details rows={[['Valid until', q.valid_until && formatDateOnly(q.valid_until)], ['Created by', q.created_by], ['Sent', q.sent_at && `${formatDateTime(q.sent_at)} by ${q.sent_by}`],
                 ['Answered', q.responded_at && `${formatDateTime(q.responded_at)} · ${q.responded_by} (${q.responded_via === 'staff' ? 'recorded by staff' : 'customer link'})`],
                 ['What was said', q.response_note], ['Note for the customer', q.notes], ['Why void', q.void_reason], ['Discount', q.discount_minor ? `${formatMinor(q.discount_minor, q.currency)} (${q.discount_percent}%)` : '']]} />
               {texts.status === 'ready' && texts.items.length ? (
@@ -517,7 +517,7 @@ export function InvoicePanel({ id, reload, onClose }) {
               </div>
               {extra}
               <LinesTable doc={inv} />
-              <Details rows={[['Paid so far', formatMinor(inv.paid_minor, inv.currency)], ['Credited', formatMinor(inv.credited_minor || 0, inv.currency)], ['Balance', <strong>{inv.balance}</strong>], ['Due', inv.due_date && formatDay(`${inv.due_date}T12:00:00Z`)],
+              <Details rows={[['Paid so far', formatMinor(inv.paid_minor, inv.currency)], ['Credited', formatMinor(inv.credited_minor || 0, inv.currency)], ['Balance', <strong>{inv.balance}</strong>], ['Due', inv.due_date && formatDateOnly(inv.due_date)],
                 ['Issued', inv.issued_at && `${formatDateTime(inv.issued_at)} by ${inv.issued_by}`], ['Paid in full', inv.paid_at && formatDateTime(inv.paid_at)], ['Note', inv.notes], ['Why void', inv.void_reason]]} />
               {notes.length ? (
                 <>
@@ -887,14 +887,14 @@ export default function Billing() {
     listBody = list.quotes.length ? (
       <DataTable label="Quotes" head={['Number', 'Status', 'Total', 'Job', 'Valid until', 'Created']}
         rows={list.quotes.map((q) => [q.number || '(draft)', <Badge text={q.status} tone={QUOTE_TONE[q.status]} />, q.total,
-          q.job_id ? q.job_id.slice(0, 8) : '-', q.valid_until ? formatDay(`${q.valid_until}T12:00:00Z`) : '-', formatDateTime(q.created_at)])}
+          q.job_id ? q.job_id.slice(0, 8) : '-', q.valid_until ? formatDateOnly(q.valid_until) : '-', formatDateTime(q.created_at)])}
         onRow={(cells, i) => openQuote(list.quotes[i].id)} />
     ) : <Empty text='No quotes yet. Finish a job, then use "New quote".' />;
   } else {
     listBody = list.invoices.length ? (
       <DataTable label="Invoices" head={['Number', 'State', 'Total', 'Balance', 'Due', 'Issued']}
         rows={list.invoices.map((i) => [i.number || '(draft)', <Badge text={i.state} tone={INVOICE_TONE[i.state]} />, i.total, i.balance,
-          i.due_date ? formatDay(`${i.due_date}T12:00:00Z`) : '-', i.issued_at ? formatDateTime(i.issued_at) : '-'])}
+          i.due_date ? formatDateOnly(i.due_date) : '-', i.issued_at ? formatDateTime(i.issued_at) : '-'])}
         onRow={(cells, i) => setView({ kind: 'invoice', id: list.invoices[i].id })} />
     ) : <Empty text="No invoices yet. Accept a quote, then create the invoice from it." />;
   }

@@ -4,6 +4,7 @@ import { Children, cloneElement, useEffect, useId, useRef, useState, useSyncExte
 import { createPortal } from 'react-dom';
 import { PROGRESS, STATUS } from '../lib/format.js';
 import { api } from '../lib/api.js';
+import { useRecorder } from './useRecorder.js';
 
 export const Badge = ({ text, tone = 'neutral', children }) => <span className={`badge badge--${tone}`}>{text ?? children}</span>;
 export const Spinner = ({ text = 'Loading…' }) => <p className="loading" role="status">{text}</p>;
@@ -236,73 +237,24 @@ export const LinkButton = ({ className = 'btn btn--link', children, ...rest }) =
 // ---------- voice: mic -> text (tech app and office) ----------
 
 const MIC_MAX_SECONDS = 120;
-const MIC_MIME_CANDIDATES = ['audio/webm', 'audio/mp4', 'audio/ogg'];
 
 // Tap to record, tap again to stop, then sends the recording to `path` (e.g. '/v1/tech/voice-notes/transcribe'
 // or '/v1/voice-notes/transcribe') and calls onText(text, fullResponse). The switch that guards a voice
 // feature answers 404 when it is off - that is handled here by quietly hiding the button, no error toast.
 export function MicButton({ path, onText, label = 'Record', disabled }) {
-  const [state, setState] = useState('idle'); // idle | recording | busy
-  const [seconds, setSeconds] = useState(0);
   const [hidden, setHidden] = useState(false);
-  const recorderRef = useRef(null);
-  const chunksRef = useRef([]);
-  const timerRef = useRef(null);
-  const streamRef = useRef(null);
 
-  const stopTimer = () => { if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; } };
-  const releaseStream = () => { streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null; };
-
-  const finish = async (mimeType) => {
-    setState('busy');
+  const transcribe = async (blob) => {
     try {
-      const blob = new Blob(chunksRef.current, { type: mimeType });
       const data = await api(path, { method: 'POST', params: { language: 'auto' }, body: blob });
       if (data?.heard_nothing) toast("Didn't catch that, try again.", 'warn');
       else onText(data?.text || '', data);
     } catch (error) {
       if (error.status === 404) setHidden(true);
       else toast(error.message, 'bad');
-    } finally {
-      setState('idle');
     }
   };
-
-  const stop = () => {
-    if (state !== 'recording') return;
-    stopTimer();
-    recorderRef.current?.stop();
-    releaseStream();
-  };
-
-  const start = async () => {
-    if (disabled || state !== 'idle') return;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      const mime = MIC_MIME_CANDIDATES.find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || '';
-      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-      chunksRef.current = [];
-      recorder.ondataavailable = (e) => { if (e.data.size) chunksRef.current.push(e.data); };
-      recorder.onstop = () => finish(recorder.mimeType || mime || 'audio/webm');
-      recorder.start();
-      recorderRef.current = recorder;
-      setSeconds(0);
-      setState('recording');
-      timerRef.current = setInterval(() => {
-        setSeconds((s) => {
-          const next = s + 1;
-          if (next >= MIC_MAX_SECONDS) stop();
-          return next;
-        });
-      }, 1000);
-    } catch {
-      toast('Could not access the microphone.', 'bad');
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  };
-
-  useEffect(() => () => { stopTimer(); releaseStream(); }, []);
+  const { state, seconds, start, stop } = useRecorder({ maxSeconds: MIC_MAX_SECONDS, onRecorded: transcribe, onProblem: toast });
 
   if (hidden) return null;
 
@@ -310,10 +262,10 @@ export function MicButton({ path, onText, label = 'Record', disabled }) {
     <button
       type="button"
       className={`btn btn--small ${state === 'recording' ? 'btn--danger' : 'btn--outline'}`}
-      disabled={disabled || state === 'busy'}
+      disabled={disabled || state === 'sending'}
       onClick={state === 'recording' ? stop : start}
     >
-      {state === 'recording' ? `● Listening… ${seconds}s (tap to stop)` : state === 'busy' ? 'Transcribing…' : `🎤 ${label}`}
+      {state === 'recording' ? `● Listening… ${seconds}s (tap to stop)` : state === 'sending' ? 'Transcribing…' : `🎤 ${label}`}
     </button>
   );
 }

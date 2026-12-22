@@ -800,8 +800,9 @@ export default function App() {
         if (location.pathname === '/tech' || location.pathname.startsWith('/tech/')) {
           // The real technician session (and its own CSRF token) lives here, not in /v1/auth/me.
           // Without this, every POST/DELETE the technician makes would 401 for a missing CSRF header.
+          let techSession;
           try {
-            const techSession = await api('/v1/tech/session');
+            techSession = await api('/v1/tech/session');
             session.role = 'technician';
             session.photosRequired = !!techSession?.photos_required;
             setCsrf(techSession?.csrf_token || null);
@@ -818,7 +819,11 @@ export default function App() {
               session.user = { name: 'Technician' };
             }
           }
-          setState({ phase: 'in', message: '', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' });
+          // Visit windows must show on the company's clock, as for staff: GET /v1/tech/session reports it.
+          // An older server that leaves it out still gets the phone's own zone rather than UTC.
+          const timezone = techSession?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+          setZone(timezone);
+          setState({ phase: 'in', message: '', timezone });
           return;
         }
         leave('');

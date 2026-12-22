@@ -14,6 +14,15 @@ export const formatTime = (iso) => (iso ? new Intl.DateTimeFormat('en-US', { tim
 export const formatDay = (iso) => (iso ? new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(iso)) : '-');
 export const formatDateTime = (iso) => (iso ? `${formatDay(iso)}, ${formatTime(iso)}` : '-');
 
+// A calendar day with no time ("2026-12-20": a due date, a leave day, a plan day) is not an instant: read as one it
+// becomes UTC midnight, which every US zone shows as the day before. Format it as that same day, whatever the zone.
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const dayLabel = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+export function formatDateOnly(day) {
+  if (!day) return '-';
+  return DATE_ONLY.test(day) ? dayLabel.format(new Date(`${day}T12:00:00Z`)) : formatDay(day); // a full timestamp still works
+}
+
 export function todayIn() {
   const p = parts(new Date(), { year: 'numeric', month: '2-digit', day: '2-digit' });
   return `${pick(p, 'year')}-${pick(p, 'month')}-${pick(p, 'day')}`;
@@ -22,6 +31,14 @@ export const dayOf = (iso) => {
   const p = parts(new Date(iso), { year: 'numeric', month: '2-digit', day: '2-digit' });
   return `${pick(p, 'year')}-${pick(p, 'month')}-${pick(p, 'day')}`;
 };
+// The wall-clock hour of an instant on the company's clock, as a fraction (09:30 -> 9.5), for placing blocks on a day
+// grid. null for a value that is not a time. The computer's own zone (getHours) would put blocks at the wrong hour.
+export function hourOfDay(iso) {
+  const instant = new Date(iso);
+  if (Number.isNaN(instant.getTime())) return null;
+  const p = parts(instant, { hour: 'numeric', minute: 'numeric', hourCycle: 'h23' });
+  return Number(pick(p, 'hour')) + Number(pick(p, 'minute')) / 60;
+}
 export function addDays(day, n) {
   const [y, m, d] = day.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
@@ -139,10 +156,26 @@ export function shiftProblems({ from, days, weekdays, start, end }) {
 
 // ---------- money (whole minor units: paise/cents; no float ever touches an amount) ----------
 
-// "1,234.50" -> 123450. Anything that is not a plain amount with at most two decimals gives null.
+// "1,234.50" -> 123450. Anything that is not a plain amount with at most two decimals gives null. A comma is taken
+// only as a thousands separator (groups of three), so "120,50" is refused rather than read as 12050.
 export function parseMoney(text) {
-  const match = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec(String(text ?? '').trim().replaceAll(',', ''));
+  const typed = String(text ?? '').trim();
+  if (!/^(\d+|\d{1,3}(,\d{3})+)(\.\d*)?$/.test(typed)) return null;
+  const match = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec(typed.replaceAll(',', ''));
   return match ? Number(match[1]) * 100 + Number((match[2] || '').padEnd(2, '0')) : null;
+}
+
+// Only a custom line's price is ever typed by hand (price-book prices always come from the price
+// book itself). Turns the filled-in custom lines into the save body's entries, or names the first line
+// whose price is not a plain amount ("$120", "1.234", "120,50", empty): that line must never be billed as 0.
+export function customLinesForSave(lines) {
+  const out = [];
+  for (const l of lines.filter((line) => line.description.trim())) {
+    const unitPriceMinor = parseMoney(l.price);
+    if (unitPriceMinor === null) return { problem: `Enter the price for "${l.description.trim()}" as a plain amount, like 120 or 120.50 (0 if it is free).` };
+    out.push({ description: l.description.trim(), quantity: Number(l.quantity) || 1, unit_price_minor: unitPriceMinor });
+  }
+  return { custom: out };
 }
 
 // "18" or "5.5" (percent) -> basis points 1800 / 550. At most 100% with two decimals, else null.

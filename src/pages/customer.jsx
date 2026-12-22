@@ -5,12 +5,12 @@ import { createRoot } from 'react-dom/client';
 import '../styles/console.css';
 import '../styles/customer-sheet.css';
 import { api } from '../lib/api.js';
-import { formatMinor, formatDay } from '../lib/format.js';
+import { formatMinor, formatDateOnly } from '../lib/format.js';
+import { paymentPageUrl } from '../lib/links.js';
 import { Badge, Note, Field, ActionButton, toast } from '../components/index.js';
 
 const match = /^\/billing\/(quotes|invoices)\/([^/]+)$/.exec(location.pathname);
 
-const date = (iso) => (iso ? formatDay(`${iso}T12:00:00Z`) : '');
 
 // Dollars as $4,200.00; any other currency with its code, as before.
 const amount = (minor, currency) => ((currency || '').toUpperCase() === 'USD'
@@ -74,6 +74,7 @@ function Sheet({ doc, title, partyLabel, facts, amountLabel, amountMinor, totals
   );
 }
 
+const date = (day) => (day ? formatDateOnly(day) : '');
 const baseTotals = (doc) => [
   ['Subtotal', doc.subtotal_minor],
   ...(doc.discount_minor ? [['Discount', -doc.discount_minor]] : []),
@@ -117,9 +118,9 @@ function InvoicePage({ token, i }) {
   const money = (minor) => formatMinor(minor, i.currency);
   const pay = async () => {
     const out = await api(`/billing/invoices/${token}/pay`, { method: 'POST', body: {} });
-    const target = new URL(out.url, location.origin);
-    if (!['https:', 'http:'].includes(target.protocol)) throw new Error('The payment page address was not valid.');
-    location.href = target.href; // the provider's own page: card and UPI details are never entered here
+    const target = paymentPageUrl(out.url, location.origin); // https, or a page of this same site
+    if (!target) throw new Error('The payment page address was not valid.');
+    location.href = target; // the provider's own page: card and UPI details are never entered here
   };
   const stamp = i.status === 'paid' ? { text: 'PAID', good: true } : i.status === 'void' ? { text: 'VOID' } : i.state === 'overdue' ? { text: 'OVERDUE' } : null;
   const totals = [...baseTotals(i), ...(i.credited_minor ? [['Credited', -i.credited_minor]] : []), ...(i.paid_minor ? [['Paid', -i.paid_minor]] : [])];

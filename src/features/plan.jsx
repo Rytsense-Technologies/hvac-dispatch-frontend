@@ -1,7 +1,7 @@
 // Nightly plan: prepares jobs for qualified requests and proposes a technician for each. It books nothing: a different person approves.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
-import { formatDateTime, formatDay, addDays, todayIn, reasonText, short } from '../lib/format.js';
+import { formatDateTime, formatDateOnly, addDays, todayIn, reasonText, short } from '../lib/format.js';
 import { can } from '../lib/session.js';
 import { PageHeader, Spinner, ErrorBox, Empty, Badge, Card, DataTable, ActionButton, useRun, toast, StatGrid, Icon } from '../components/index.js';
 
@@ -23,7 +23,7 @@ function Result({ s, onClose }) {
       <div className="plan-result-hero">
         <div className="plan-result-title">
           <Badge text={s.engine === 'exact' ? 'Best plan (Exact)' : 'Large-day planner'} tone="info" />
-          <h2>{`Plan Outcome for ${formatDay(s.day)} (${s.day})`}</h2>
+          <h2>{`Plan Outcome for ${formatDateOnly(s.day)} (${s.day})`}</h2>
           <Badge text="Plan Completed" tone="good" />
         </div>
         <div className="row" style={{ gap: '8px', alignItems: 'center' }}>
@@ -246,7 +246,7 @@ export default function Plan() {
     const autoHint = s ? `Approval: ${s.approve}` : '24/7 background listener';
     const booked24 = s ? String(s.booked_by_system_24h) : '—';
     const waiting = s ? String(s.proposals_waiting_for_a_person) : '—';
-    const targetLabel = formatDay(day);
+    const targetLabel = formatDateOnly(day);
     const targetHint = day === tomorrow ? 'Tomorrow (Nightly run)' : day === today ? 'Today (Intraday sweep)' : 'Custom schedule date';
 
     return [
@@ -284,7 +284,7 @@ export default function Plan() {
         head={['Target Day', 'Trigger', 'Status', 'Started', 'Result Summary']}
         rows={runs.list.map((r) => [
           <div key={`day-${r.id || r.started_at}`}>
-            <span style={{ fontWeight: 'var(--font-weight-medium)' }}>{formatDay(r.day)}</span>
+            <span style={{ fontWeight: 'var(--font-weight-medium)' }}>{formatDateOnly(r.day)}</span>
             <small className="muted" style={{ display: 'block', fontSize: '0.78rem' }}>{r.day}</small>
           </div>,
           r.trigger === 'scheduled' ? (

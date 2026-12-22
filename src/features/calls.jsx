@@ -9,13 +9,25 @@ import {
 } from '../components/index.js';
 
 const PAGE = 50;
-const MY_PHONE_KEY = 'hvac_staff_phone';
+// The staff member's own phone for "Call customer" (rung first, then bridged to the customer), saved per signed-in
+// person: an office computer is shared, and staff B's callback must never ring staff A's phone.
+const LEGACY_MY_PHONE_KEY = 'hvac_staff_phone'; // the old one-per-browser key: removed, never read
+const myPhoneKey = () => (session.actor ? `hvac_staff_phone:${session.actor}` : null);
 
 function safeGet(key) {
-  try { return localStorage.getItem(key); } catch { return null; }
+  try { return key ? localStorage.getItem(key) : null; } catch { return null; }
 }
 function safeSet(key, value) {
-  try { localStorage.setItem(key, value); } catch { /* storage unavailable */ }
+  try { if (key) localStorage.setItem(key, value); } catch { /* storage unavailable */ }
+}
+function safeRemove(key) {
+  try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
+}
+
+// The number to ring first: the phone on the signed-in person's profile, else the one they typed here before.
+function initialMyPhone() {
+  safeRemove(LEGACY_MY_PHONE_KEY);
+  return session.user?.phone || safeGet(myPhoneKey()) || '';
 }
 
 const OUTCOME_TONE = {
@@ -128,7 +140,7 @@ function CallActionDialog({ call, onClose }) {
   const initialPhone = getCallPhoneNumber(call);
   const isReal = isRealPhoneNumber(initialPhone);
   const [customPhone, setCustomPhone] = useState(isReal ? initialPhone : '');
-  const [myPhone, setMyPhone] = useState(() => safeGet(MY_PHONE_KEY) || session.user?.phone || '');
+  const [myPhone, setMyPhone] = useState(initialMyPhone);
   const [needsMyPhone, setNeedsMyPhone] = useState(false);
   const [serverUnavailable, setServerUnavailable] = useState(false);
   const [dialing, setDialing] = useState(false);
@@ -142,7 +154,7 @@ function CallActionDialog({ call, onClose }) {
 
   const updateMyPhone = (value) => {
     setMyPhone(value);
-    safeSet(MY_PHONE_KEY, value.trim());
+    safeSet(myPhoneKey(), value.trim());
   };
 
   const handleDial = async () => {
@@ -256,24 +268,26 @@ function CallActionDialog({ call, onClose }) {
           </div>
         )}
 
-        {needsMyPhone ? (
-          <div style={{ padding: '14px 16px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8 }}>
-            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#92400e', marginBottom: 4 }}>
-              Your phone number
-            </label>
-            <input
-              type="tel"
-              className="input"
-              placeholder="e.g. (512) 555-0199"
-              value={myPhone}
-              onChange={(e) => updateMyPhone(e.target.value)}
-              style={{ width: '100%', padding: '8px 12px', border: '1px solid #fcd34d', borderRadius: 6, fontSize: '0.9rem', boxSizing: 'border-box' }}
-            />
-            <div style={{ fontSize: '0.76rem', color: '#92400e', marginTop: 6 }}>
-              The server rings you here first, then connects you to the customer. Saved on this browser for next time.
-            </div>
+        {/* Always shown, so the dispatcher sees which phone will ring before pressing Call. */}
+        <div style={{ padding: '14px 16px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8 }}>
+          <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#92400e', marginBottom: 4 }}>
+            {needsMyPhone ? 'Add your phone number' : 'Your phone (rung first)'}
+          </label>
+          <input
+            type="tel"
+            className="input"
+            placeholder="e.g. (512) 555-0199"
+            value={myPhone}
+            onChange={(e) => updateMyPhone(e.target.value)}
+            style={{ width: '100%', padding: '8px 12px', border: '1px solid #fcd34d', borderRadius: 6, fontSize: '0.9rem', boxSizing: 'border-box' }}
+          />
+          <div style={{ fontSize: '0.76rem', color: '#92400e', marginTop: 6 }}>
+            {myPhone.trim()
+              ? `We ring ${formatDisplayPhone(myPhone.trim())} first, then connect you to the customer.`
+              : 'Enter the phone to ring first. Left empty, the phone on your profile is used, if it has one.'}
+            {' '}A number you type here is kept on this browser for your sign-in only.
           </div>
-        ) : null}
+        </div>
 
         {serverUnavailable ? (
           <Note tone="warn" text="Calling from the console is not set up on this server yet. Use your own phone instead." />

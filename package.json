@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --port 5500",
     "build": "vite build",
-    "preview": "vite preview --port 5500"
+    "preview": "vite preview --port 5500",
+    "test": "node --test \"src/lib/*.test.js\""
   },
   "dependencies": {
     "framer-motion": "^14.7.0",
