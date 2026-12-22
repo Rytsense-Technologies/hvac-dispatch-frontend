@@ -480,7 +480,7 @@ export default function TechPortal() {
       setLocationProblem('insecure');
       return undefined;
     }
-    if (!('geolocation' in navigator)) {
+    if (!navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== 'function') {
       setLocationProblem('unsupported');
       return undefined;
     }

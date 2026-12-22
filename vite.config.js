@@ -20,10 +20,21 @@ const forward = {
 // anything proxied to the API (see RESERVED_PREFIXES, which mirrors src/app/router.js).
 const RESERVED_PREFIXES = ['/v1', '/internal/v1', '/set-password', '/signup', '/billing', '/twilio', '/healthz', '/rtc', '/twirp', '/api'];
 const OTHER_PAGES = ['/portal'];
+function portalSlashRedirect(req, res, next) {
+  const pathname = (req.url || '').split('?')[0];
+  if (pathname === '/portal') {
+    res.statusCode = 302;
+    res.setHeader('Location', '/portal/');
+    res.end();
+    return;
+  }
+  next();
+}
 function consoleHistoryFallback() {
   return {
     name: 'console-history-fallback',
     configureServer(server) {
+      server.middlewares.use(portalSlashRedirect);
       server.middlewares.use((req, res, next) => {
         const pathname = (req.url || '').split('?')[0];
         const accepts = req.headers.accept || '';
@@ -33,6 +44,9 @@ function consoleHistoryFallback() {
         if (isNavigation && !isOwnPage && !hasExtension) req.url = '/index.html';
         next();
       });
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(portalSlashRedirect);
     },
   };
 }
