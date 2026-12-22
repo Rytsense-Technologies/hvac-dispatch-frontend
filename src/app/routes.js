@@ -24,6 +24,7 @@ export const SECTIONS = [
   { id: 'team', label: 'Team & dispatch', icon: 'team', view: lazy(() => import('../features/team.jsx')) },
   { id: 'users', label: 'Accounts & technicians', icon: 'team', view: lazy(() => import('../features/users.jsx')), hideNav: true, crumbParent: 'Team & dispatch' },
   { id: 'customers', label: 'Customers', icon: 'customers', view: lazy(() => import('../features/customers.jsx')) },
+  { id: 'care', label: 'Care', icon: 'heart', view: lazy(() => import('../features/care.jsx')) },
   // Path is /invoicing, not /billing: /billing/... is reserved for the customer-facing quote/invoice
   // links (see router.js's RESERVED_PREFIXES), which must keep going to customer.html, not this SPA.
   { id: 'invoicing', label: 'Billing', icon: 'billing', view: lazy(() => import('../features/billing.jsx')) },
@@ -88,6 +89,7 @@ export const NAV_ITEMS = [
   { id: 'work', label: 'Work', icon: 'work', href: '/work', match: ['tasks', 'appointments', 'approvals', 'schedule'] },
   { id: 'team', label: 'Team & dispatch', icon: 'team', href: '/team', match: ['team', 'users'] },
   { id: 'customers', label: 'Customers', icon: 'customers', href: '/customers', match: ['customers'] },
+  { id: 'care', label: 'Care', icon: 'heart', href: '/care', match: ['care'] },
   { id: 'invoicing', label: 'Billing', icon: 'billing', href: '/invoicing', match: ['invoicing'] },
   { id: 'test', label: 'Test', icon: 'test', href: '/test', match: ['test'] },
   { id: 'copilot', label: 'AI Coworker', icon: 'copilot', href: '/copilot', group: 'manage', match: ['copilot'] },
@@ -119,6 +121,7 @@ export const MOBILE_MORE = [
   { id: 'campaigns', label: 'Campaigns', href: '/campaigns' },
   { id: 'leads', label: 'Leads', href: '/leads' },
   { id: 'customers', label: 'Customers', href: '/customers' },
+  { id: 'care', label: 'Care', href: '/care' },
   { id: 'invoicing', label: 'Billing', href: '/invoicing' },
   { id: 'test', label: 'Test', href: '/test' },
   { id: 'copilot', label: 'AI Coworker', href: '/copilot' },

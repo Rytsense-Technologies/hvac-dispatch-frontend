@@ -11,6 +11,7 @@ import {
   ActionButton, Badge, Button, DataTable, Details, Dialog, Empty, ErrorBox, Field, Icon, Note, Panel,
   PageHeader, ProgressBadge, Row, Select, Spinner, StatusBadge, toast,
 } from '../components/index.js';
+import { CustomerPlanBox } from './care.jsx';
 
 const PAGE = 50;
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
@@ -135,6 +136,8 @@ function CustomerDetail({ id, onClose }) {
           ['Requests', String(c.requests ?? 0)],
           ['Last activity', c.last_request_at ? formatDateTime(c.last_request_at) : ''],
         ]} />
+
+        <CustomerPlanBox customerId={c.id} customerName={c.name} />
 
         <h3>Service history</h3>
         {c.history?.length ? (
