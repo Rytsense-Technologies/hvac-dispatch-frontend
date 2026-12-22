@@ -6,8 +6,8 @@
 //   heard  { text }                                          -> what the person said
 //   answer { text, thread_id, confirmation?, call? }         -> the coworker's reply
 //   ended  { reason: 'silence' | 'time limit' | 'left' }     -> the backend closed the session
-// One session per person: starting again replaces the old one. A 404 on start means the voice
-// switch is off for this account - the Talk button then hides itself quietly, no error toast.
+// One session per person: starting again replaces the old one. A 404 on usage (or on start) means
+// the voice switch is off for this account - Talk and the minutes line hide quietly, no error toast.
 import { useEffect, useRef, useState } from 'react';
 import { Room, RoomEvent, Track } from 'livekit-client';
 import { api } from '../lib/api.js';
@@ -19,6 +19,38 @@ const STATE_TONE = { connecting: 'neutral', initializing: 'neutral', listening: 
 const ENDED_TEXT = { silence: 'No speech for a while.', 'time limit': 'Time limit reached.', left: 'Call ended.' };
 
 let bubbleCounter = 0;
+
+function formatMinutes(value) {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Number.isInteger(n) ? String(n) : String(n);
+}
+
+// GET usage and session start both return allowance(): used_minutes, remaining_minutes, included_minutes.
+// included_minutes is null when the plan has no monthly cap.
+function voiceMinutesLine(usage) {
+  if (!usage || usage.used_minutes == null) return '';
+  const used = formatMinutes(usage.used_minutes);
+  if (used == null) return '';
+  let line;
+  if (usage.included_minutes == null) {
+    line = `Voice minutes used: ${used}. No monthly limit.`;
+  } else {
+    const included = formatMinutes(usage.included_minutes);
+    const left = usage.remaining_minutes != null ? ` · ${formatMinutes(usage.remaining_minutes)} left` : '';
+    line = `Voice minutes used: ${used} of ${included}${left}.`;
+  }
+  if (usage.allowed === false && usage.message) line = `${line} ${usage.message}`;
+  return line;
+}
+
+function dialogMinutesLine(usage) {
+  if (!usage) return '';
+  if (usage.remaining_minutes != null) return `${formatMinutes(usage.remaining_minutes)} min left this month`;
+  if (usage.included_minutes == null) return 'No monthly limit';
+  return '';
+}
 
 function CoworkerVoiceDialog({ startPath, stopPath, threadId, onThreadId, renderConfirmation, renderCall, onClose, onUnavailable }) {
   const [phase, setPhase] = useState('connecting');
@@ -119,6 +151,7 @@ function CoworkerVoiceDialog({ startPath, stopPath, threadId, onThreadId, render
   }, []);
 
   const close = (deleteSession) => { stop(deleteSession); onClose(); };
+  const minutes = dialogMinutesLine(usage);
 
   return (
     <Dialog title="Talk to the AI coworker" onClose={() => close(true)}>
@@ -126,7 +159,7 @@ function CoworkerVoiceDialog({ startPath, stopPath, threadId, onThreadId, render
         {error ? <Note tone="bad" text={error} /> : (
           <div className="row" style={{ alignItems: 'center', gap: 8 }}>
             <Badge text={STATE_LABEL[phase] || phase} tone={STATE_TONE[phase] || 'neutral'} />
-            {usage && usage.minutes_left != null ? <small className="muted">{usage.minutes_left} min left this month</small> : null}
+            {minutes ? <small className="muted">{minutes}</small> : null}
           </div>
         )}
         <div className="coworker-conversation" aria-live="polite" style={{ maxHeight: 360, overflowY: 'auto' }}>
@@ -150,18 +183,49 @@ function CoworkerVoiceDialog({ startPath, stopPath, threadId, onThreadId, render
 }
 
 // <CoworkerVoiceButton startPath="/v1/tech/coworker/voice/session" stopPath="/v1/tech/coworker/voice/session"
+//   usagePath="/v1/tech/coworker/voice/usage"
 //   threadId={thread} onThreadId={setThread}
 //   renderConfirmation={(c) => <MyConfirmCard confirmation={c} />}
 //   renderCall={(call) => <a className="btn btn--outline btn--small" href={`tel:${call.phone}`}>{call.label}</a>} />
-export function CoworkerVoiceButton({ startPath, stopPath, threadId, onThreadId, renderConfirmation, renderCall, label = 'Talk', className = 'btn btn--outline btn--small' }) {
+export function CoworkerVoiceButton({ startPath, stopPath, usagePath, threadId, onThreadId, renderConfirmation, renderCall, label = 'Talk', className = 'btn btn--outline btn--small' }) {
   const [open, setOpen] = useState(false);
   const [hidden, setHidden] = useState(false);
+  const [usage, setUsage] = useState(null);
+  const usageSeq = useRef(0);
+
+  const loadUsage = () => {
+    if (!usagePath) return;
+    usageSeq.current += 1;
+    const mine = usageSeq.current;
+    api(usagePath)
+      .then((data) => {
+        if (mine !== usageSeq.current) return;
+        setUsage(data || null);
+      })
+      .catch((err) => {
+        if (mine !== usageSeq.current) return;
+        if (err.status === 404) {
+          setHidden(true);
+          setOpen(false);
+          setUsage(null);
+        }
+      });
+  };
+
+  useEffect(() => {
+    loadUsage();
+    return () => { usageSeq.current += 1; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [usagePath]);
 
   if (hidden) return null;
 
+  const line = voiceMinutesLine(usage);
+
   return (
-    <>
+    <div className="stack" style={{ gap: 4, alignItems: 'flex-start' }}>
       <Button className={className} onClick={() => setOpen(true)}>🎙️ {label}</Button>
+      {line ? <small className="muted">{line}</small> : null}
       {open ? (
         <CoworkerVoiceDialog
           startPath={startPath}
@@ -170,10 +234,10 @@ export function CoworkerVoiceButton({ startPath, stopPath, threadId, onThreadId,
           onThreadId={onThreadId}
           renderConfirmation={renderConfirmation}
           renderCall={renderCall}
-          onClose={() => setOpen(false)}
-          onUnavailable={() => { setHidden(true); setOpen(false); }}
+          onClose={() => { setOpen(false); loadUsage(); }}
+          onUnavailable={() => { setHidden(true); setOpen(false); setUsage(null); }}
         />
       ) : null}
-    </>
+    </div>
   );
 }

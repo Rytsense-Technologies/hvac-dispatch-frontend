@@ -1131,6 +1131,7 @@ export default function TechPortal() {
                   <CoworkerVoiceButton
                     startPath="/v1/tech/coworker/voice/session"
                     stopPath="/v1/tech/coworker/voice/session"
+                    usagePath="/v1/tech/coworker/voice/usage"
                     threadId={threadId}
                     onThreadId={setThreadId}
                     renderConfirmation={(confirmation) => <CoworkerConfirmCard confirmation={confirmation} />}
