@@ -38,6 +38,7 @@ function crumbFor(section) {
   }
   if (section.id === 'automation') return { root, strong: 'Settings / Admin automation' };
   if (section.id === 'usage') return { root, strong: 'Settings / Usage & Billing' };
+  if (section.id === 'payments') return { root, strong: 'Settings / Payments' };
   if (section.id === 'approvals') return { root, strong: 'Work / Approvals' };
   if (section.id === 'users') return { root, strong: 'Team & dispatch / Accounts' };
   return { root, strong: section.label };
@@ -515,7 +516,7 @@ function Shell({ timezone, onSignOut }) {
   const manageNav = visibleNav.filter((item) => item.group === 'manage');
   const mobilePrimary = MOBILE_PRIMARY.filter(itemAllowed);
   const mobileMore = MOBILE_MORE.filter(itemAllowed);
-  const moreActive = mobileMore.some((item) => item.id === section.id || (item.id === 'settings' && (section.id === 'automation' || section.id === 'usage')));
+  const moreActive = mobileMore.some((item) => item.id === section.id || (item.id === 'settings' && (section.id === 'automation' || section.id === 'usage' || section.id === 'payments')));
   const visibleSectionTabs = sectionTabs
     ? sectionTabs.filter((tab) => allowedIn(findSection(tab.id)))
     : null;

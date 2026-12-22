@@ -184,6 +184,9 @@ export default function TechPortal() {
   const [today, setToday] = useState({ status: 'loading', data: null, error: null });
   const [onDuty, setOnDuty] = useState(null);
   const [workStatus, setWorkStatus] = useState(null);
+  // Why this phone's location is not reaching the office (null = it is, or not asked yet): the tech is told instead of it failing silently.
+  const [locationProblem, setLocationProblem] = useState(null);
+  const [locationTry, setLocationTry] = useState(0);
 
   const [activeJobId, setActiveJobId] = useState(null);
   const [jobDetail, setJobDetail] = useState({ status: 'idle' });
@@ -300,13 +303,25 @@ export default function TechPortal() {
   // Report live location while actually working, so the office map shows where this technician is.
   const isWorkingNow = workStatus ? workStatus.working_now : !!onDuty;
   useEffect(() => {
-    if (!isWorkingNow || !('geolocation' in navigator)) return undefined;
+    if (!isWorkingNow) {
+      setLocationProblem(null);
+      return undefined;
+    }
+    if (!window.isSecureContext) {
+      setLocationProblem('insecure');
+      return undefined;
+    }
+    if (!('geolocation' in navigator)) {
+      setLocationProblem('unsupported');
+      return undefined;
+    }
 
     let cancelled = false;
     const sendPosition = () => {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           if (cancelled) return;
+          setLocationProblem(null);
           api('/v1/tech/position', {
             method: 'POST',
             body: {
@@ -318,8 +333,10 @@ export default function TechPortal() {
             // Office map will just show this technician as stale; nothing to show the tech here.
           });
         },
-        () => {
-          // Location permission denied or unavailable; skip silently until the next tick.
+        (err) => {
+          // Keep trying on the next tick, but tell the technician why the office cannot see them.
+          if (cancelled) return;
+          setLocationProblem(err && err.code === 1 ? 'denied' : 'unavailable');
         },
         { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 }
       );
@@ -331,7 +348,14 @@ export default function TechPortal() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [isWorkingNow]);
+  }, [isWorkingNow, locationTry]);
+
+  const LOCATION_PROBLEM_TEXT = {
+    denied: 'Location is blocked for this page, so the office and the customer cannot see you on the way. Allow location for this site in your browser settings, then tap Try again.',
+    unavailable: 'Your phone could not find your location. Turn on Location (GPS) on your phone, then tap Try again.',
+    unsupported: 'This browser cannot share location. Open the technician app in Chrome or Safari.',
+    insecure: 'Location only works when the technician app is opened with a secure (https) link. Ask the office for the right link.',
+  };
 
   const toggleDuty = async () => {
     const next = !onDuty;
@@ -578,8 +602,14 @@ export default function TechPortal() {
         if (note) body.note = note;
       }
       if (extraBody) Object.assign(body, extraBody);
-      await api(request.path, { method: request.method || 'POST', body });
-      toast(`${actionLabel(action)} saved.`);
+      const answer = await api(request.path, { method: request.method || 'POST', body });
+      if (code === 'send_invoice') {
+        // One visit, one invoice: the reply says whether it went now or was already sent (by whom, when).
+        toast(answer?.already_sent ? answer.detail : `Invoice ${answer?.number || ''} for ${answer?.total || ''} ${answer?.texted ? 'texted to the customer' : 'made'}${answer?.texted || !answer?.detail ? '' : `: ${answer.detail}`}.`,
+          answer?.already_sent ? 'warn' : undefined);
+      } else {
+        toast(`${actionLabel(action)} saved.`);
+      }
       setNoteInput('');
       setPhotoReasonFor(null);
       setPhotoReasonText('');
@@ -941,6 +971,15 @@ export default function TechPortal() {
         ) : null}
       </div>
 
+      {locationProblem && isWorkingNow ? (
+        <div className="tech-widget-card tech-location-warning" role="alert">
+          <Note tone="warn" text={LOCATION_PROBLEM_TEXT[locationProblem]} />
+          {locationProblem === 'denied' || locationProblem === 'unavailable' ? (
+            <Button className="btn btn--small" onClick={() => setLocationTry((n) => n + 1)}>Try again</Button>
+          ) : null}
+        </div>
+      ) : null}
+
       {today.status === 'error' ? (
         <div className="tech-widget-card">
           <Note tone="bad" text={today.error.message} />
@@ -1158,6 +1197,32 @@ export default function TechPortal() {
                     ) : null}
                   </span>
                 </div>
+                {jobDetail.data.access?.notes ? (
+                  <div className="tech-dialog-row">
+                    <span className="tech-dialog-label">How to get in</span>
+                    <span className="tech-dialog-value">{jobDetail.data.access.notes}</span>
+                  </div>
+                ) : null}
+                {jobDetail.data.access?.site_contact ? (
+                  <div className="tech-dialog-row">
+                    <span className="tech-dialog-label">Who lets you in</span>
+                    <span className="tech-dialog-value">{jobDetail.data.access.site_contact}</span>
+                  </div>
+                ) : null}
+                {jobDetail.data.access?.price_told ? (
+                  <div className="tech-dialog-row">
+                    <span className="tech-dialog-label">Price told on the call</span>
+                    <span className="tech-dialog-value">{jobDetail.data.access.price_told} (confirm the exact price before starting)</span>
+                  </div>
+                ) : null}
+                {jobDetail.data.invoice ? (
+                  <div className="tech-dialog-row">
+                    <span className="tech-dialog-label">Invoice</span>
+                    <span className="tech-dialog-value">
+                      {jobDetail.data.invoice.number || 'Draft'} · {jobDetail.data.invoice.total} · {jobDetail.data.invoice.status === 'draft' ? 'not sent yet' : jobDetail.data.invoice.status === 'paid' ? 'paid' : 'sent'}
+                    </span>
+                  </div>
+                ) : null}
 
                 {jobDetail.data.address_check?.needs_call ? (
                   <div className="tech-address-banner">

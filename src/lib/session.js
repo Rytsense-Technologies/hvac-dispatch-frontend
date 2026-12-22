@@ -18,6 +18,7 @@ export const SECTION_ROLES = {
   leads: ['dispatcher', 'approver', 'admin'],
   memory: ['dispatcher', 'approver', 'admin'],
   usage: ['admin'],
+  payments: ['admin'],
   numbers: ['admin'],
   automation: ['admin'],
   settings: ['admin'],

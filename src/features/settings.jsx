@@ -12,6 +12,37 @@ const DAY_LABELS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu
 const boxStyle = { padding: '10px 12px', background: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0' };
 const inputStyle = { width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', boxSizing: 'border-box' };
 
+// The company profile printed on quotes and invoices (backend: company_overrides/profile.py).
+const DOC_FIELDS = ['office_phone', 'office_email', 'address_street', 'address_city', 'address_state', 'address_zip', 'address_country', 'invoice_notes', 'invoice_terms'];
+const docFormFrom = (profile) => Object.fromEntries(DOC_FIELDS.map((k) => [k, profile?.documents?.[k] || (k === 'address_country' ? '' : '')]));
+
+// The server has no image library: the picture is resized here (at most 600 x 300) and flattened on white into a small JPEG before it is sent.
+function logoAsJpeg(file) {
+  return new Promise((resolve, reject) => {
+    if (!/^image\/(png|jpe?g|webp|gif)$/i.test(file.type)) { reject(new Error('Choose a PNG or JPG image.')); return; }
+    if (file.size > 8 * 1024 * 1024) { reject(new Error('That picture is too big (over 8 MB).')); return; }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('That picture could not be read.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('That picture could not be read.'));
+      img.onload = () => {
+        const scale = Math.min(1, 600 / img.width, 300 / img.height);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(16, Math.round(img.width * scale));
+        canvas.height = Math.max(16, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.88));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 function sectionText(section, fallback) {
   if (section && typeof section.text === 'string' && section.text.trim()) return section.text;
   return fallback ?? null;
@@ -104,6 +135,10 @@ export default function Settings() {
   // Business profile
   const [profileNameInput, setProfileNameInput] = useState('');
   const [profileSaving, setProfileSaving] = useState(false);
+  const [docForm, setDocForm] = useState(docFormFrom(null));
+  const [logo, setLogo] = useState(null);
+  const [logoBusy, setLogoBusy] = useState(false);
+  const setDoc = (key) => (e) => setDocForm((f) => ({ ...f, [key]: e.target.value }));
 
   // Business hours
   const [hoursForm, setHoursForm] = useState({
@@ -150,6 +185,8 @@ export default function Settings() {
       const res = await api('/v1/settings');
       setLoad({ status: 'ready', data: res, error: null });
       setProfileNameInput(res?.profile?.name || '');
+      setDocForm(docFormFrom(res?.profile));
+      setLogo(res?.profile?.documents?.logo || null);
       if (res?.hours) {
         const h = res.hours;
         setHoursForm((prev) => ({
@@ -229,7 +266,7 @@ export default function Settings() {
     if (!name) { toast('Enter a company name.', 'bad'); return; }
     setProfileSaving(true);
     try {
-      await api('/v1/settings/profile', { method: 'PATCH', body: { name } });
+      await api('/v1/settings/profile', { method: 'PATCH', body: { name, ...docForm } });
     } catch (error) {
       toast(error.message, 'bad');
       setProfileSaving(false);
@@ -239,6 +276,32 @@ export default function Settings() {
     setProfileSaving(false);
     setActiveModal(null);
     loadSettings(true);
+  };
+
+  const handleLogo = async (file) => {
+    if (!file) return;
+    setLogoBusy(true);
+    try {
+      const image = await logoAsJpeg(file);
+      const out = await api('/v1/settings/profile/logo', { method: 'PUT', body: { image } });
+      setLogo(out?.documents?.logo || image);
+      toast('Logo saved.');
+    } catch (error) {
+      toast(error.message, 'bad');
+    }
+    setLogoBusy(false);
+  };
+
+  const handleRemoveLogo = async () => {
+    setLogoBusy(true);
+    try {
+      await api('/v1/settings/profile/logo', { method: 'DELETE' });
+      setLogo(null);
+      toast('Logo removed.');
+    } catch (error) {
+      toast(error.message, 'bad');
+    }
+    setLogoBusy(false);
   };
 
   const handleSaveHours = async () => {
@@ -449,6 +512,16 @@ export default function Settings() {
             <a className="settings-btn" href="/usage">{billing ? 'View plan & usage' : 'Set up'}</a>
           </div>
         </div>
+
+        <div className="settings-row">
+          <div className="settings-row-info">
+            <h3 className="settings-row-title">Payments from your customers</h3>
+            <p className="settings-row-sub">Connect your own Stripe or PayPal account so customers can pay invoices online</p>
+          </div>
+          <div className="settings-row-actions">
+            <a className="settings-btn" href="/payments">Open</a>
+          </div>
+        </div>
       </div>
 
       {/* Card 3: Integrations */}
@@ -570,20 +643,61 @@ export default function Settings() {
                   <p style={{ margin: '4px 0 0 0', color: '#334155' }}>{profile.name_in_texts}</p>
                 </div>
               ) : null}
-              {profile?.office?.phone || profile?.office?.email ? (
-                <div>
-                  <label className="label">Office contact</label>
-                  <p style={{ margin: '4px 0 0 0', color: '#334155' }}>
-                    {[profile.office?.phone, profile.office?.email].filter(Boolean).join(' · ')}
-                  </p>
+              <div>
+                <label className="label">Logo (on your quotes and invoices)</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '4px' }}>
+                  {logo ? <img src={logo} alt="Company logo" style={{ maxHeight: '64px', maxWidth: '160px', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '4px', background: '#fff' }} />
+                    : <span className="muted" style={{ fontSize: '0.85rem' }}>No logo yet</span>}
+                  <label className="settings-btn" style={{ cursor: logoBusy ? 'wait' : 'pointer' }}>
+                    {logoBusy ? 'Saving…' : logo ? 'Change' : 'Upload'}
+                    <input type="file" accept="image/png,image/jpeg,image/webp" style={{ display: 'none' }} disabled={logoBusy}
+                      onChange={(e) => { handleLogo(e.target.files?.[0]); e.target.value = ''; }} />
+                  </label>
+                  {logo ? <button type="button" className="settings-btn" disabled={logoBusy} onClick={handleRemoveLogo}>Remove</button> : null}
                 </div>
-              ) : null}
-              {profile?.address ? (
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <div>
-                  <label className="label">Address</label>
-                  <p style={{ margin: '4px 0 0 0', color: '#334155' }}>{profile.address}</p>
+                  <label className="label">Office phone</label>
+                  <input type="tel" className="input" value={docForm.office_phone} onChange={setDoc('office_phone')} style={inputStyle} maxLength={40} />
                 </div>
-              ) : null}
+                <div>
+                  <label className="label">Office email</label>
+                  <input type="email" className="input" value={docForm.office_email} onChange={setDoc('office_email')} style={inputStyle} maxLength={255} />
+                </div>
+              </div>
+              <div>
+                <label className="label">Street address</label>
+                <input type="text" className="input" value={docForm.address_street} onChange={setDoc('address_street')} style={inputStyle} maxLength={120} placeholder="789 Pine Street" />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1.4fr 1fr', gap: '10px' }}>
+                <div>
+                  <label className="label">City</label>
+                  <input type="text" className="input" value={docForm.address_city} onChange={setDoc('address_city')} style={inputStyle} maxLength={80} placeholder="Atlanta" />
+                </div>
+                <div>
+                  <label className="label">State</label>
+                  <input type="text" className="input" value={docForm.address_state} onChange={setDoc('address_state')} style={inputStyle} maxLength={60} placeholder="Georgia" />
+                </div>
+                <div>
+                  <label className="label">ZIP</label>
+                  <input type="text" className="input" value={docForm.address_zip} onChange={setDoc('address_zip')} style={inputStyle} maxLength={20} placeholder="30301" />
+                </div>
+              </div>
+              <div>
+                <label className="label">Country</label>
+                <input type="text" className="input" value={docForm.address_country} onChange={setDoc('address_country')} style={inputStyle} maxLength={60} placeholder="United States" />
+              </div>
+              <div>
+                <label className="label">Note on every quote and invoice</label>
+                <textarea className="input" rows={2} value={docForm.invoice_notes} onChange={setDoc('invoice_notes')} style={inputStyle} maxLength={600}
+                  placeholder="Thank you for choosing us!" />
+              </div>
+              <div>
+                <label className="label">Payment terms</label>
+                <textarea className="input" rows={2} value={docForm.invoice_terms} onChange={setDoc('invoice_terms')} style={inputStyle} maxLength={600}
+                  placeholder="Please make checks payable to ..." />
+              </div>
               {profile?.timezone ? (
                 <div>
                   <label className="label">Timezone</label>
@@ -591,7 +705,7 @@ export default function Settings() {
                 </div>
               ) : null}
               <p className="muted" style={{ fontSize: '0.8rem', margin: 0 }}>
-                The company name is used in customer text messages, automated call summaries, and dispatch notifications.
+                The company name is used in customer text messages, automated call summaries, and dispatch notifications. The logo, address, phone, note and terms are printed on your quotes and invoices; technicians see the same office phone and address under "Contact office".
               </p>
             </div>
             <div className="settings-modal-footer">

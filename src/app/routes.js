@@ -35,6 +35,7 @@ export const SECTIONS = [
   { id: 'settings', label: 'Settings', icon: 'settings', group: 'manage', view: lazy(() => import('../features/settings.jsx')) },
   { id: 'automation', label: 'Admin automation', icon: 'automation', group: 'manage', hideNav: true, crumbParent: 'Settings', view: lazy(() => import('../features/automation.jsx')) },
   { id: 'usage', label: 'Usage & Billing', icon: 'settings', group: 'manage', hideNav: true, crumbParent: 'Settings', view: lazy(() => import('../features/usage.jsx')) },
+  { id: 'payments', label: 'Payments', icon: 'settings', group: 'manage', hideNav: true, crumbParent: 'Settings', view: lazy(() => import('../features/payments.jsx')) },
 
   // TECHNICIAN PORTAL
   { id: 'tech', label: 'My jobs', icon: 'technicians', hideNav: true, view: lazy(() => import('../features/tech.jsx')) },
@@ -91,7 +92,7 @@ export const NAV_ITEMS = [
   { id: 'test', label: 'Test', icon: 'test', href: '/test', match: ['test'] },
   { id: 'copilot', label: 'AI Coworker', icon: 'copilot', href: '/copilot', group: 'manage', match: ['copilot'] },
   { id: 'reports', label: 'Reports', icon: 'reports', href: '/reports', group: 'manage', match: ['reports'] },
-  { id: 'settings', label: 'Settings', icon: 'settings', href: '/settings', group: 'manage', match: ['settings', 'automation', 'usage'] },
+  { id: 'settings', label: 'Settings', icon: 'settings', href: '/settings', group: 'manage', match: ['settings', 'automation', 'usage', 'payments'] },
 ];
 
 export const SECTION_TABS = {

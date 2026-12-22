@@ -8,6 +8,7 @@ import { can } from '../lib/session.js';
 import { useEvery } from '../lib/hooks.js';
 import { Badge, Spinner, Note, Empty, ErrorBox, PageHeader, DataTable, Field, Select, Details, toast, Overlay, ActionButton, Button, StatGrid, Tabs, VoiceComposer } from '../components/index.js';
 import JobSheets from './jobSheets.jsx';
+import VisitsToQuote from './visitsToQuote.jsx';
 
 const QUOTE_TONE = { draft: 'neutral', sent: 'info', accepted: 'good', declined: 'bad', expired: 'warn', void: 'bad' };
 const INVOICE_TONE = { draft: 'neutral', unpaid: 'info', partial: 'warn', overdue: 'bad', paid: 'good', void: 'bad', credited: 'info' };
@@ -17,6 +18,24 @@ const canWriteQuotes = () => can('dispatcher', 'admin');
 const canSend = () => can('dispatcher', 'approver', 'admin');
 const canTakePayment = () => can('dispatcher', 'approver', 'admin');
 const canRefund = () => can('approver', 'admin');
+
+// ---- "Preview as customer": the PDF the customer gets, in the company's own format (logo, address, notes, terms) ----
+
+async function previewPdf(kind, id) {
+  const tab = window.open('', '_blank'); // opened now, while the click still counts, so the browser does not block it
+  try {
+    const response = await fetch(`/v1/billing/${kind}/${id}/pdf`, { credentials: 'include' });
+    if (!response.ok) throw new Error('The PDF could not be made. Please try again.');
+    const url = URL.createObjectURL(await response.blob());
+    if (tab) tab.location.href = url; else window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (error) {
+    tab?.close();
+    throw error;
+  }
+}
+
+const MISSING_WORDS = { logo: 'logo', address: 'address', phone: 'phone number' };
 
 // ---- a link the customer is given: shown once, so make it easy to copy ----
 
@@ -76,7 +95,9 @@ function LineRow({ line, currency, onChange, onRemove }) {
   );
 }
 
-export function QuoteEditor({ quote, jobId, currency, onSaved, onClose }) {
+export function QuoteEditor({ quote, jobId, target, currency, onSaved, onClose }) {
+  // target: who the new quote is for when it is not a booked visit - { service_request_id } or { customer_id } (a caller who booked nothing).
+  const forWhom = target || { job_id: jobId };
   const editing = !!quote;
   const [lines, setLines] = useState(() => (editing ? quote.lines.map((l) => newLine({ ...l, quantity: l.quantity })) : [newLine()]));
   const [discount, setDiscount] = useState(editing ? minorToInput(quote.discount_minor) : '0');
@@ -95,8 +116,8 @@ export function QuoteEditor({ quote, jobId, currency, onSaved, onClose }) {
     } catch (e) {
       if (!(!editing && usePriceBook)) { setError(e.message); return; }
     }
-    const body = !editing && usePriceBook ? { job_id: jobId, discount_minor: discountMinor ?? 0, notes } : { lines: readLines, discount_minor: discountMinor, notes };
-    const saved = editing ? await api(`/v1/billing/quotes/${quote.id}`, { method: 'PUT', body }) : await api('/v1/billing/quotes', { method: 'POST', body: { job_id: jobId, ...body } });
+    const body = !editing && usePriceBook ? { ...forWhom, discount_minor: discountMinor ?? 0, notes } : { lines: readLines, discount_minor: discountMinor, notes };
+    const saved = editing ? await api(`/v1/billing/quotes/${quote.id}`, { method: 'PUT', body }) : await api('/v1/billing/quotes', { method: 'POST', body: { ...forWhom, ...body } });
     toast(editing ? 'Quote updated.' : 'Quote created as a draft.');
     onClose();
     onSaved(saved);
@@ -216,6 +237,7 @@ export function QuotePanel({ id, reload, onClose }) {
   const actions = [];
   const act = (label, cls, fn) => actions.push(<ActionButton key={label} className={`btn ${cls}`} action={fn}>{label}</ActionButton>);
   if (q) {
+    act('Preview as customer', 'btn--outline', async () => previewPdf('quotes', q.id));
     if (q.status === 'draft' && canWriteQuotes()) act('Change', 'btn--outline', async () => setEditing(q));
     if (q.status === 'draft' && canSend()) act('Send to the customer', 'btn--primary', async () => {
       const sent = await api(`/v1/billing/quotes/${q.id}/send`, { method: 'POST', body: {} });
@@ -387,6 +409,7 @@ export function InvoicePanel({ id, reload, onClose }) {
   const actions = [];
   const act = (label, cls, fn) => actions.push(<ActionButton key={label} className={`btn ${cls}`} action={fn}>{label}</ActionButton>);
   if (inv) {
+    act('Preview as customer', 'btn--outline', async () => previewPdf('invoices', inv.id));
     if (inv.status === 'draft' && canWriteQuotes()) act('Issue the invoice', 'btn--primary', async () => {
       const issued = await api(`/v1/billing/invoices/${inv.id}/issue`, { method: 'POST', body: {} });
       toast(`Invoice ${issued.number} issued. Copy the customer's link below.`);
@@ -696,7 +719,7 @@ export default function Billing() {
   }, [tick]);
 
   useEffect(() => {
-    if (tab === 'job-sheets') return undefined;
+    if (tab === 'job-sheets' || tab === 'visits') return undefined;
     listSeq.current += 1;
     const mine = listSeq.current;
     setList({ loading: true });
@@ -744,10 +767,13 @@ export default function Billing() {
         {canWriteQuotes() ? <Button className="btn btn--primary" onClick={() => setView({ kind: 'new' })}>New quote</Button> : null}
         {canWriteQuotes() ? <Button className="btn btn--outline" onClick={() => setView({ kind: 'voice' })}>Create by voice</Button> : null}
       </PageHeader>
+      {summary?.profile_missing?.length ? (
+        <Note tone="warn" text={`Your quotes and invoices have no company ${summary.profile_missing.map((m) => MISSING_WORDS[m] || m).join(', ')} yet. ${can('admin') ? 'Add it in Settings → Business profile.' : 'Ask an admin to add it in Settings → Business profile.'}`} />
+      ) : null}
       {summary ? <StatGrid items={[['Invoiced (30 days)', summary.invoiced.total], ['Collected (net)', summary.collected.net], ['Still owed', summary.outstanding.balance], ['Overdue', summary.overdue.balance],
         ['Quotes accepted', summary.quotes.accept_rate === null ? '-' : `${Math.round(summary.quotes.accept_rate * 100)}%`], ['Payments to review', summary.payments_needing_review]]} /> : null}
-      <Tabs options={[['quotes', 'Quotes'], ['invoices', 'Invoices'], ['job-sheets', 'Job sheets']]} value={tab} onChange={(id) => { setTab(id); setStatus(''); setOverdue(false); }} />
-      {tab === 'job-sheets' ? <JobSheets /> : (
+      <Tabs options={[['visits', 'Visits to quote'], ['quotes', 'Quotes'], ['invoices', 'Invoices'], ['job-sheets', 'Job sheets']]} value={tab} onChange={(id) => { setTab(id); setStatus(''); setOverdue(false); }} />
+      {tab === 'visits' ? <VisitsToQuote tick={tick} onWrite={(jobId) => setView({ kind: 'editor', jobId })} onWriteFor={(target) => setView({ kind: 'editor', target })} onOpenQuote={openQuote} /> : tab === 'job-sheets' ? <JobSheets /> : (
         <>
           <div className="toolbar">
             <Select options={tab === 'quotes' ? quoteOptions : invoiceOptions} value={overdue ? 'overdue' : status} aria-label="Status"
@@ -757,7 +783,7 @@ export default function Billing() {
         </>
       )}
       {view?.kind === 'new' ? <NewQuoteDialog onClose={closeView} onContinue={(jobId) => setView({ kind: 'editor', jobId })} /> : null}
-      {view?.kind === 'editor' ? <QuoteEditor jobId={view.jobId} currency={currency} onClose={closeView} onSaved={(q) => { reloadAll(); openQuote(q.id); }} /> : null}
+      {view?.kind === 'editor' ? <QuoteEditor jobId={view.jobId} target={view.target} currency={currency} onClose={closeView} onSaved={(q) => { reloadAll(); openQuote(q.id); }} /> : null}
       {view?.kind === 'quote' ? <QuotePanel key={view.id} id={view.id} reload={reloadAll} onClose={closeView} /> : null}
       {view?.kind === 'invoice' ? <InvoicePanel key={view.id} id={view.id} reload={reloadAll} onClose={closeView} /> : null}
       {view?.kind === 'voice' ? <VoiceInvoiceDialog onClose={closeView} onCreated={(doc, kind) => { reloadAll(); setView({ kind, id: doc.id }); }} /> : null}
