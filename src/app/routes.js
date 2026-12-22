@@ -32,6 +32,7 @@ export const SECTIONS = [
   // MANAGE
   { id: 'copilot', label: 'AI Coworker', icon: 'copilot', group: 'manage', view: lazy(() => import('../features/copilot.jsx')) },
   { id: 'reports', label: 'Reports', icon: 'reports', group: 'manage', view: lazy(() => import('../features/reports.jsx')) },
+  { id: 'consent', label: 'Consent', icon: 'checkCircle', group: 'manage', view: lazy(() => import('../features/consent.jsx')) },
   { id: 'settings', label: 'Settings', icon: 'settings', group: 'manage', view: lazy(() => import('../features/settings.jsx')) },
   { id: 'automation', label: 'Admin automation', icon: 'automation', group: 'manage', hideNav: true, crumbParent: 'Settings', view: lazy(() => import('../features/automation.jsx')) },
   { id: 'usage', label: 'Usage & Billing', icon: 'settings', group: 'manage', hideNav: true, crumbParent: 'Settings', view: lazy(() => import('../features/usage.jsx')) },
@@ -92,6 +93,7 @@ export const NAV_ITEMS = [
   { id: 'test', label: 'Test', icon: 'test', href: '/test', match: ['test'] },
   { id: 'copilot', label: 'AI Coworker', icon: 'copilot', href: '/copilot', group: 'manage', match: ['copilot'] },
   { id: 'reports', label: 'Reports', icon: 'reports', href: '/reports', group: 'manage', match: ['reports'] },
+  { id: 'consent', label: 'Consent', icon: 'checkCircle', href: '/consent', group: 'manage', match: ['consent'] },
   { id: 'settings', label: 'Settings', icon: 'settings', href: '/settings', group: 'manage', match: ['settings', 'automation', 'usage', 'payments'] },
 ];
 
@@ -123,6 +125,7 @@ export const MOBILE_MORE = [
   { id: 'test', label: 'Test', href: '/test' },
   { id: 'copilot', label: 'AI Coworker', href: '/copilot' },
   { id: 'reports', label: 'Reports', href: '/reports' },
+  { id: 'consent', label: 'Consent', href: '/consent' },
   { id: 'settings', label: 'Settings', href: '/settings' },
 ];
 
@@ -138,6 +141,7 @@ const PATH_ALIASES = {
   'calls/numbers': 'numbers',
   'team/users': 'users',
   users: 'users',
+  consent: 'consent',
   tech: 'tech',
   // /super-admin/... is only ever a brief flash before App.jsx redirects it to /internal/...
   // (see the isSuperAdminPath effect) - this single fallback covers that instant, nothing more.
