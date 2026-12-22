@@ -2,7 +2,7 @@
 // Routing uses plain paths (/calls, /work/appointments) via the History API - see ./router.js.
 // WORKSPACE nav: Overview, AI agents, Campaigns, Calls, Work, Team & dispatch, Customers, Test
 // MANAGE nav: AI Coworker, Reports, FAQ answers, Settings
-// Work → Tasks | Appointments | Schedule (section tabs, shared chrome in workChrome.jsx). Calls → history | phone numbers.
+// Work → Tasks | Appointments | Schedule (section tabs, shared chrome in workChrome.jsx). Calls → history | phone numbers | registered callers.
 // Automation is reachable via /automation (Settings deep-link), not top-level nav.
 // Approvals (/approvals) is a Work deep-link for live dispatch proposals from Coworker confirm.
 // None of these paths may collide with routes.js's RESERVED_PREFIXES (the API, /billing, etc.) - router.js enforces that.
@@ -16,6 +16,7 @@ export const SECTIONS = [
   { id: 'leads', label: 'Leads', icon: 'leads', view: lazy(() => import('../features/leads.jsx')) },
   { id: 'calls', label: 'Calls', icon: 'calls', view: lazy(() => import('../features/calls.jsx')), sectionGroup: 'calls' },
   { id: 'numbers', label: 'Phone numbers', icon: 'calls', view: lazy(() => import('../features/numbers.jsx')), hideNav: true, sectionGroup: 'calls', crumbParent: 'Calls' },
+  { id: 'callers', label: 'Registered callers', icon: 'calls', view: lazy(() => import('../features/callers.jsx')), hideNav: true, sectionGroup: 'calls', crumbParent: 'Calls' },
   { id: 'tasks', label: 'Tasks', icon: 'work', view: lazy(() => import('../features/tasks.jsx')), hideNav: true, sectionGroup: 'work', crumbParent: 'Work' },
   { id: 'appointments', label: 'Appointments', icon: 'work', view: lazy(() => import('../features/appointments.jsx')), hideNav: true, sectionGroup: 'work', crumbParent: 'Work' },
   { id: 'schedule', label: 'Schedule', icon: 'work', view: lazy(() => import('../features/schedule.jsx')), hideNav: true, sectionGroup: 'work', crumbParent: 'Work' },
@@ -87,7 +88,7 @@ export const NAV_ITEMS = [
   { id: 'agents', label: 'AI agents', icon: 'agents', href: '/agents', match: ['agents'] },
   { id: 'campaigns', label: 'Campaigns', icon: 'campaigns', href: '/campaigns', match: ['campaigns'] },
   { id: 'leads', label: 'Leads', icon: 'leads', href: '/leads', match: ['leads'] },
-  { id: 'calls', label: 'Calls', icon: 'calls', href: '/calls', match: ['calls', 'numbers'] },
+  { id: 'calls', label: 'Calls', icon: 'calls', href: '/calls', match: ['calls', 'numbers', 'callers'] },
   { id: 'work', label: 'Work', icon: 'work', href: '/work', match: ['tasks', 'appointments', 'approvals', 'schedule'] },
   { id: 'team', label: 'Team & dispatch', icon: 'team', href: '/team', match: ['team', 'users'] },
   { id: 'customers', label: 'Customers', icon: 'customers', href: '/customers', match: ['customers'] },
@@ -110,13 +111,14 @@ export const SECTION_TABS = {
   calls: [
     { id: 'calls', label: 'Call history', href: '/calls' },
     { id: 'numbers', label: 'Phone numbers', href: '/calls/numbers' },
+    { id: 'callers', label: 'Registered callers', href: '/calls/callers' },
   ],
 };
 
 export const MOBILE_PRIMARY = [
   { id: 'overview', label: 'Home', icon: 'overview', href: '/overview', match: ['overview'] },
   { id: 'work', label: 'Work', icon: 'work', href: '/work', match: ['tasks', 'appointments', 'approvals', 'schedule'] },
-  { id: 'calls', label: 'Calls', icon: 'calls', href: '/calls', match: ['calls', 'numbers'] },
+  { id: 'calls', label: 'Calls', icon: 'calls', href: '/calls', match: ['calls', 'numbers', 'callers'] },
   { id: 'team', label: 'Team', icon: 'team', href: '/team', match: ['team', 'users'] },
 ];
 
@@ -145,6 +147,8 @@ const PATH_ALIASES = {
   schedule: 'schedule',
   'calls/history': 'calls',
   'calls/numbers': 'numbers',
+  'calls/callers': 'callers',
+  callers: 'callers',
   'team/users': 'users',
   users: 'users',
   consent: 'consent',
