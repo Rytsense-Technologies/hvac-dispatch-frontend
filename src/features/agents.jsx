@@ -2,7 +2,7 @@
 // Reference visual chrome (PageHeader, filter chips, card grid, centered dialog) with live
 // /v1/agents list + detail/PATCH settings from pre-design main (0af35c4). Sample cards fill in
 // when the API is empty or unreachable so design parity still shows.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { can } from '../lib/session.js';
 import {
@@ -168,18 +168,130 @@ function agentIcon(agent) {
   return agent.icon || GROUP_ICON[groupKey(agent)] || 'agents';
 }
 
-function FieldInput({ field, value, onChange, disabled }) {
+function choiceValue(field, value) {
+  const options = field.options || [];
+  if (options.some((option) => option.value === value)) return value;
+  if (field.id === 'voice') return field.default ?? '';
+  return value;
+}
+
+function agentFormValues(data) {
+  const next = { ...(data.values || {}) };
+  for (const field of data.fields || []) {
+    if (field.kind === 'choice') next[field.id] = choiceValue(field, next[field.id]);
+  }
+  return next;
+}
+
+function previewErrorText(body, status) {
+  const detail = body && body.detail;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) return detail.map((item) => item.msg || String(item)).join('; ');
+  if (status === 403) return 'Your role cannot do that.';
+  if (status === 404) return 'Not found.';
+  if (status >= 500) return 'The server had a problem. Try again in a moment.';
+  return `Request failed (${status}).`;
+}
+
+// Audio preview: fetch with the session cookie. api() always parses JSON, so it cannot play this route.
+async function fetchVoicePreview(preview) {
+  let response;
+  try {
+    response = await fetch(preview, {
+      credentials: 'same-origin',
+      headers: { Accept: 'audio/mpeg, application/json' },
+    });
+  } catch {
+    throw new Error('Cannot reach the server. Check your connection.');
+  }
+  const type = response.headers.get('content-type') || '';
+  if (!response.ok || type.includes('json')) {
+    const body = await response.json().catch(() => null);
+    throw new Error(previewErrorText(body, response.status));
+  }
+  return response.blob();
+}
+
+function VoicePlay({ preview }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const audioRef = useRef(null);
+  const urlRef = useRef(null);
+  const playId = useRef(0);
+
+  const stop = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.onended = null;
+      audioRef.current = null;
+    }
+    if (urlRef.current) {
+      URL.revokeObjectURL(urlRef.current);
+      urlRef.current = null;
+    }
+  };
+
+  useEffect(() => () => {
+    playId.current += 1;
+    stop();
+  }, []);
+  useEffect(() => {
+    playId.current += 1;
+    stop();
+    setError(null);
+    setBusy(false);
+  }, [preview]);
+
+  const play = async () => {
+    const ticket = playId.current + 1;
+    playId.current = ticket;
+    stop();
+    setError(null);
+    setBusy(true);
+    try {
+      const blob = await fetchVoicePreview(preview);
+      if (ticket !== playId.current) return;
+      const url = URL.createObjectURL(blob);
+      urlRef.current = url;
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      audio.onended = () => stop();
+      await audio.play();
+    } catch (err) {
+      if (ticket !== playId.current) return;
+      stop();
+      setError(err instanceof Error ? err : new Error(String(err)));
+    } finally {
+      if (ticket === playId.current) setBusy(false);
+    }
+  };
+
+  return (
+    <div className="row wrap">
+      <button type="button" className="btn btn--outline" disabled={busy} onClick={play}>
+        {busy ? 'Playing…' : 'Play sample'}
+      </button>
+      {error ? <ErrorBox error={error} /> : null}
+    </div>
+  );
+}
+
+function FieldInput({ field, value, onChange, disabled, canPlay }) {
   if (field.kind === 'choice') {
-    const chosen = field.options.find((o) => o.value === value);
+    const selected = choiceValue(field, value);
+    const chosen = (field.options || []).find((o) => o.value === selected);
     return (
-      <Field label={field.label} hint={[chosen?.hint, field.help].filter(Boolean).join(' ')}>
-        <Select
-          options={field.options.map((o) => [o.value, o.label])}
-          value={value}
-          disabled={disabled}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      </Field>
+      <>
+        <Field label={field.label} hint={[chosen?.hint, field.help].filter(Boolean).join(' ')}>
+          <Select
+            options={(field.options || []).map((o) => [o.value, o.label])}
+            value={selected}
+            disabled={disabled}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        </Field>
+        {canPlay && chosen?.preview ? <VoicePlay preview={chosen.preview} /> : null}
+      </>
     );
   }
   if (field.kind === 'bool') {
@@ -267,8 +379,9 @@ function LiveAgentDialog({ id, onSaved, onClose }) {
     api(`/v1/agents/${id}`)
       .then((data) => {
         if (live) {
-          setState({ data });
-          setValues(data.values);
+          const values = agentFormValues(data);
+          setState({ data: { ...data, values } });
+          setValues(values);
         }
       })
       .catch((error) => {
@@ -322,6 +435,7 @@ function LiveAgentDialog({ id, onSaved, onClose }) {
                     field={field}
                     value={values[field.id]}
                     disabled={!writer || busy}
+                    canPlay={writer && !String(id).startsWith('sample_')}
                     onChange={(next) => setValues((v) => ({ ...v, [field.id]: next }))}
                   />
                 ))}
