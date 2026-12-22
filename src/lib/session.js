@@ -18,9 +18,11 @@ export const SECTION_ROLES = {
   leads: ['dispatcher', 'approver', 'admin'],
   memory: ['dispatcher', 'approver', 'admin'],
   usage: ['admin'],
+  payments: ['admin'],
   numbers: ['admin'],
   automation: ['admin'],
   settings: ['admin'],
+  faq: ['admin'],
   agents: ['admin'],
   // Test (voice + text-chat) matches the prior call.html admin-only gate.
   test: ['admin'],

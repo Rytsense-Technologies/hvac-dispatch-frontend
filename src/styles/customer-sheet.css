@@ -1,0 +1,38 @@
+/* The customer's quote / invoice page in the company's own format (the PDF has the same layout: tools/billing/pdf.py render_branded). */
+.customer { max-width: 52rem; }
+.sheet { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 36px 40px; color: #1f2937; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06); }
+.sheet-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
+.sheet-logo { max-width: 150px; max-height: 90px; object-fit: contain; }
+.sheet-company { text-align: right; line-height: 1.5; color: #475569; }
+.sheet-company strong { display: block; color: #111827; font-size: 1.1rem; margin-bottom: 2px; }
+.sheet-title-row { display: flex; justify-content: space-between; align-items: baseline; margin: 26px 0 24px; gap: 12px; }
+.customer .sheet-title { font-size: 2.6rem; font-weight: 700; letter-spacing: 0.01em; color: #111827; margin: 0; }
+.sheet-stamp { font-weight: 700; font-size: 1rem; letter-spacing: 0.04em; color: #b91c1c; }
+.sheet-stamp.good { color: #15803d; }
+.sheet-label { color: #0d55cc; font-size: 0.95rem; margin-bottom: 2px; }
+.sheet-info { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 18px 24px; }
+.sheet-info .sheet-right { text-align: right; display: block; }
+.sheet-party { line-height: 1.5; grid-row: span 3; }
+.sheet-amount { font-weight: 700; font-size: 1.15rem; }
+.sheet-rule { border: 0; border-top: 3px solid #0d55cc; margin: 26px 0 10px; }
+.sheet-table { width: 100%; border-collapse: collapse; }
+.customer .sheet-table th { color: #0d55cc; font-weight: 400; text-transform: none; letter-spacing: normal; background: none; text-align: right; padding: 8px 0; font-size: 0.92rem; }
+.sheet-table th:first-child, .sheet-table td:first-child { text-align: left; }
+.sheet-table td { text-align: right; padding: 9px 0; vertical-align: top; }
+.sheet-table td small { display: block; color: #64748b; font-size: 0.78rem; }
+.sheet-totals { margin-left: auto; width: min(100%, 340px); margin-top: 14px; }
+.sheet-totals div { display: flex; justify-content: space-between; padding: 5px 0; }
+.sheet-totals .total { border-top: 1px solid #0d55cc; margin-top: 4px; padding-top: 8px; }
+.sheet-totals .emphasis { border-top: 3px solid #0d55cc; margin-top: 6px; padding-top: 10px; font-weight: 700; font-size: 1.08rem; }
+.sheet-notes { margin-top: 26px; white-space: pre-line; line-height: 1.5; }
+.sheet-notes + .sheet-notes { margin-top: 14px; }
+.sheet-actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+@media (max-width: 640px) {
+  .sheet { padding: 22px 18px; }
+  .sheet-top { flex-direction: column-reverse; align-items: stretch; }
+  .sheet-company { text-align: left; }
+  .customer .sheet-title { font-size: 2rem; }
+  .sheet-info { grid-template-columns: 1fr 1fr; }
+  .sheet-party { grid-column: 1 / -1; grid-row: auto; }
+  .sheet-table th:nth-child(2), .sheet-table td:nth-child(2) { display: none; }
+}
