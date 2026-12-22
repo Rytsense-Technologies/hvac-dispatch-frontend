@@ -34,6 +34,7 @@ function crumbFor(section) {
   if (section.sectionGroup === 'work') return { root, strong: `Work / ${section.label}` };
   if (section.sectionGroup === 'calls') {
     if (section.id === 'numbers') return { root, strong: 'Calls / Phone numbers' };
+    if (section.id === 'callers') return { root, strong: 'Calls / Registered callers' };
     return { root, strong: 'Calls' };
   }
   if (section.id === 'automation') return { root, strong: 'Settings / Admin automation' };
@@ -426,6 +427,9 @@ function getInitials(name) {
 function Shell({ timezone, onSignOut }) {
   const path = usePathname();
   const [agents, setAgents] = useState(null); // {active, total} once /v1/agents answers; stays null (hidden counts) on any failure
+  // Registered callers stay hidden until GET /v1/callers says phone_callers_mode === "registered".
+  // A missing field, open mode, or a failed probe hides the tab and does not show an error.
+  const [callersRegistered, setCallersRegistered] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const menuRef = useRef(null);
@@ -446,6 +450,17 @@ function Shell({ timezone, onSignOut }) {
     return () => {
       live = false;
     };
+  }, []);
+
+  useEffect(() => {
+    if (session.role === 'technician') return undefined;
+    let live = true;
+    api('/v1/callers')
+      .then((data) => {
+        if (live) setCallersRegistered(data?.phone_callers_mode === 'registered');
+      })
+      .catch(() => { if (live) setCallersRegistered(false); });
+    return () => { live = false; };
   }, []);
 
   useEffect(() => {
@@ -518,7 +533,10 @@ function Shell({ timezone, onSignOut }) {
   const mobileMore = MOBILE_MORE.filter(itemAllowed);
   const moreActive = mobileMore.some((item) => item.id === section.id || (item.id === 'settings' && (section.id === 'automation' || section.id === 'usage' || section.id === 'payments')));
   const visibleSectionTabs = sectionTabs
-    ? sectionTabs.filter((tab) => allowedIn(findSection(tab.id)))
+    ? sectionTabs.filter((tab) => {
+      if (tab.id === 'callers' && !callersRegistered) return false;
+      return allowedIn(findSection(tab.id));
+    })
     : null;
 
   const navLink = (item) => {
