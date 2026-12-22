@@ -1,7 +1,7 @@
 // Console sections + sidebar IA for the Rytsense reference shell (Phase 0).
 // Routing uses plain paths (/calls, /work/appointments) via the History API - see ./router.js.
 // WORKSPACE nav: Overview, AI agents, Campaigns, Calls, Work, Team & dispatch, Customers, Test
-// MANAGE nav: AI Coworker, Reports, Settings
+// MANAGE nav: AI Coworker, Reports, FAQ answers, Settings
 // Work → Tasks | Appointments | Schedule (section tabs, shared chrome in workChrome.jsx). Calls → history | phone numbers.
 // Automation is reachable via /automation (Settings deep-link), not top-level nav.
 // Approvals (/approvals) is a Work deep-link for live dispatch proposals from Coworker confirm.
@@ -32,6 +32,7 @@ export const SECTIONS = [
   // MANAGE
   { id: 'copilot', label: 'AI Coworker', icon: 'copilot', group: 'manage', view: lazy(() => import('../features/copilot.jsx')) },
   { id: 'reports', label: 'Reports', icon: 'reports', group: 'manage', view: lazy(() => import('../features/reports.jsx')) },
+  { id: 'faq', label: 'FAQ answers', icon: 'faq', group: 'manage', view: lazy(() => import('../features/faq.jsx')) },
   { id: 'settings', label: 'Settings', icon: 'settings', group: 'manage', view: lazy(() => import('../features/settings.jsx')) },
   { id: 'automation', label: 'Admin automation', icon: 'automation', group: 'manage', hideNav: true, crumbParent: 'Settings', view: lazy(() => import('../features/automation.jsx')) },
   { id: 'usage', label: 'Usage & Billing', icon: 'settings', group: 'manage', hideNav: true, crumbParent: 'Settings', view: lazy(() => import('../features/usage.jsx')) },
@@ -92,6 +93,7 @@ export const NAV_ITEMS = [
   { id: 'test', label: 'Test', icon: 'test', href: '/test', match: ['test'] },
   { id: 'copilot', label: 'AI Coworker', icon: 'copilot', href: '/copilot', group: 'manage', match: ['copilot'] },
   { id: 'reports', label: 'Reports', icon: 'reports', href: '/reports', group: 'manage', match: ['reports'] },
+  { id: 'faq', label: 'FAQ answers', icon: 'faq', href: '/faq', group: 'manage', match: ['faq'] },
   { id: 'settings', label: 'Settings', icon: 'settings', href: '/settings', group: 'manage', match: ['settings', 'automation', 'usage', 'payments'] },
 ];
 
@@ -123,6 +125,7 @@ export const MOBILE_MORE = [
   { id: 'test', label: 'Test', href: '/test' },
   { id: 'copilot', label: 'AI Coworker', href: '/copilot' },
   { id: 'reports', label: 'Reports', href: '/reports' },
+  { id: 'faq', label: 'FAQ answers', href: '/faq' },
   { id: 'settings', label: 'Settings', href: '/settings' },
 ];
 

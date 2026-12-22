@@ -349,6 +349,83 @@ export function GoHighLevelCard() {
 
 const NOT_CALLABLE = ['dialing', 'opted_out', 'wrong_number'];
 
+const DNC_REASON = {
+  dnc: 'Do not call',
+  opted_out: 'Asked to stop',
+  wrong_number: 'Wrong number',
+  manual: 'Added by staff',
+};
+
+function DoNotCallTab({ suppressions, load, reloadLeads, writer }) {
+  const [phone, setPhone] = useState('');
+  const [reason, setReason] = useState('manual');
+  const [busy, run] = useRun();
+
+  const submit = (event) => {
+    event.preventDefault();
+    if (!phone.trim()) { toast('Enter a phone number.', 'bad'); return; }
+    run(async () => {
+      const out = await api('/v1/leads/suppressions', { method: 'POST', body: { phone: phone.trim(), reason } });
+      toast(out?.added === false ? 'That number is already on the do-not-call list.' : 'Number added to the do-not-call list.', out?.added === false ? 'warn' : 'good');
+      setPhone('');
+      load();
+      reloadLeads();
+    });
+  };
+
+  return (
+    <Card as="section" aria-label="Do not call">
+      <div className="between" style={{ marginBottom: '14px' }}>
+        <div>
+          <h2>Do not call</h2>
+          <p className="muted" style={{ margin: '2px 0 0', fontSize: '0.86rem' }}>
+            Numbers on this list are never called. Adding a number also closes any open lead for it. There is no remove button.
+          </p>
+        </div>
+      </div>
+
+      {writer ? (
+        <form className="stack" noValidate onSubmit={submit} style={{ marginBottom: '16px' }}>
+          <div className="grid2">
+            <Field label="Phone number" hint="With area code, e.g. (803) 555-0142">
+              <input type="text" inputMode="tel" placeholder="(803) 555-0142" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            </Field>
+            <Field label="Reason">
+              <Select
+                options={Object.entries(DNC_REASON).map(([k, v]) => [k, v])}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="right">
+            <button type="submit" className="btn btn--primary" disabled={busy}>Add number</button>
+          </div>
+        </form>
+      ) : null}
+
+      {suppressions.error ? (
+        <ErrorBox error={suppressions.error} />
+      ) : !suppressions.data ? (
+        <Spinner text="Loading the do-not-call list..." />
+      ) : !suppressions.data.length ? (
+        <Empty text="No numbers on the do-not-call list yet." />
+      ) : (
+        <DataTable
+          head={['Phone number', 'Reason', 'Source', 'Added']}
+          rows={suppressions.data.map((row) => [
+            row.phone,
+            <Badge key={`r${row.phone}`} text={DNC_REASON[row.reason] || row.reason} tone={row.reason === 'manual' ? 'neutral' : 'bad'} />,
+            row.source || '-',
+            row.created_at ? formatDateTime(row.created_at) : '-',
+          ])}
+          label="Do not call list"
+        />
+      )}
+    </Card>
+  );
+}
+
 function CallDialog({ lead, reload, onClose }) {
   return (
     <Overlay title="Call this lead" onClose={onClose}>
@@ -604,6 +681,7 @@ export default function Leads() {
   const [searchQuery, setSearchQuery] = useState('');
   const [dialog, setDialog] = useState(null); // { type: 'call', lead } | { type: 'callback', item } | { type: 'lead', id } | { type: 'add' | 'import' | 'campaign' }
   const writer = can('dispatcher', 'admin');
+  const canSeeDnc = can('dispatcher', 'admin');
   const campaignsSeen = useRef([]);
 
   const [top, loadTop] = useLoader(async () => {
@@ -620,11 +698,13 @@ export default function Leads() {
   const [list, loadList] = useLoader(async () => (await api('/v1/leads', { params: { status: status || undefined, limit: 100 } })).leads);
   // The calls that came in: the AI's service requests taken by phone (a web test call is not one), newest first.
   const [inbound, loadInbound] = useLoader(async () => (await api('/v1/service-requests', { params: { limit: 100 } })).service_requests.filter((item) => item.source?.channel === 'phone'));
-  const reloadAll = () => { loadTop(); loadCampaigns(); loadList(); loadInbound(); };
+  const [dnc, loadDnc] = useLoader(async () => (await api('/v1/leads/suppressions', { params: { limit: 200 } })).suppressions);
+  const reloadAll = () => { loadTop(); loadCampaigns(); loadList(); loadInbound(); if (canSeeDnc) loadDnc(); };
 
   useEffect(() => { loadTop(); loadCampaigns(); loadInbound(); }, [loadTop, loadCampaigns, loadInbound]);
   useEffect(() => { loadList(); }, [status, loadList]);
-  useEvery(() => { loadTop(); loadList(); loadInbound(); }, 10000);
+  useEffect(() => { if (canSeeDnc) loadDnc(); }, [canSeeDnc, loadDnc]);
+  useEvery(() => { loadTop(); loadList(); loadInbound(); if (canSeeDnc) loadDnc(); }, 10000);
 
   const close = () => setDialog(null);
   const campaigns = campaignsSeen.current;
@@ -701,6 +781,7 @@ export default function Leads() {
           ['leads', `Leads Queue (${list.data?.length || 0})`],
           ['inbound', `Inbound calls (${inbound.data?.length || 0})`],
           ['campaigns', `Campaigns (${camp.data?.length || 0})`],
+          ...(canSeeDnc ? [['dnc', `Do not call (${dnc.data?.length || 0})`]] : []),
           ['settings', 'Dialer & Integrations'],
         ]}
         value={activeTab}
@@ -869,6 +950,10 @@ export default function Leads() {
           <div>{inboundContent}</div>
         </Card>
       )}
+
+      {canSeeDnc && activeTab === 'dnc' ? (
+        <DoNotCallTab suppressions={dnc} load={loadDnc} reloadLeads={loadList} writer={writer} />
+      ) : null}
 
       {/* Tab 3: Dialer & Integrations */}
       {activeTab === 'settings' && (
