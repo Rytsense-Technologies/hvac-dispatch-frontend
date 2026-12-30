@@ -27,7 +27,11 @@ function durationText(seconds) {
   return m > 0 ? `${m} m ${s} s` : `${s} s`;
 }
 
-function money(minor, currency, moneyShown) {
+// This endpoint sends every amount as { minor, display }; a plain minor-unit number is accepted too.
+const isMoney = (v) => v !== null && typeof v === 'object' && 'minor' in v;
+
+function money(amount, currency, moneyShown) {
+  const minor = isMoney(amount) ? amount.minor : amount;
   if (!moneyShown || minor === null || minor === undefined) return '-';
   return formatMinor(minor, currency);
 }
@@ -76,9 +80,8 @@ function rangeFor(presetId) {
   return { from, to };
 }
 
-// by_source / by_campaign rows: the backend team hasn't pushed the endpoint yet, so the exact
-// field names beyond the row's own name, `leads` and `paid` aren't confirmed - render whichever of
-// these common counts a row actually carries, and drop a column entirely if no row has it.
+// by_source and by_campaign rows carry different counts: render whichever of these a row has, and
+// drop a column entirely if no row has it.
 const SOURCE_COLUMNS = [
   ['leads', 'Leads'],
   ['booked', 'Booked'],
@@ -118,21 +121,20 @@ function LeaksCard({ leaks, currency, moneyShown }) {
   };
   const entries = Object.entries(LABELS)
     .map(([key, text]) => ({ key, text, entry: leaks[key] }))
-    .filter((e) => e.entry !== undefined && e.entry !== null);
+    // A null value means billing is off for this company: leave the row out rather than show a bare label.
+    .filter((e) => e.entry?.value !== undefined && e.entry?.value !== null);
   if (!entries.length) return null;
   return (
     <Panel aria-label="Revenue leaks">
       <h3 style={{ marginTop: 0 }}>Revenue leaks</h3>
       <ul className="plain">
         {entries.map(({ key, text, entry }) => {
-          const count = typeof entry === 'object' ? firstDefined(entry.count, entry.value) : entry;
-          const amountMinor = typeof entry === 'object' ? firstDefined(entry.amount_minor, entry.money_minor) : undefined;
+          const value = isMoney(entry.value) ? money(entry.value, currency, moneyShown) : entry.value;
           return (
-            <li key={key} style={{ marginBottom: 6 }}>
+            <li key={key} title={entry.definition} style={{ marginBottom: 6 }}>
               <Badge text={text} tone={key === 'owed_now' ? 'bad' : 'warn'} />
               {' '}
-              {count != null ? <strong>{count}</strong> : null}
-              {amountMinor != null ? <span className="muted"> {`· ${money(amountMinor, currency, moneyShown)}`}</span> : null}
+              <strong>{value}</strong>
             </li>
           );
         })}
